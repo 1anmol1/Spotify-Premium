@@ -37,11 +37,16 @@ document.addEventListener("submit", event => {
   else if (event.submitter) event.submitter.disabled = true;
 });
 
+function escHtml(s) {
+  return String(s || "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+
 if (document.querySelector("#busy")) {
   const fill = document.querySelector(".progress-fill");
   const phase = document.querySelector("#phase");
   const pct = document.querySelector("#pct");
   const statusEl = document.querySelector('[role="status"]');
+  const liveFeed = document.querySelector("#live-feed");
   const timer = setInterval(async () => {
     if (!navigator.onLine || document.visibilityState !== "visible") return;
     try {
@@ -54,12 +59,19 @@ if (document.querySelector("#busy")) {
         if (phase) phase.textContent = data.progress.phase || "Working…";
         if (pct) pct.textContent = `${data.progress.pct || 0}%`;
       }
-      if (!data.busy && !document.querySelector("input:focus,textarea:focus")) {
+      if (liveFeed && Array.isArray(data.live) && data.live.length) {
+        liveFeed.innerHTML = data.live.slice().reverse().map(item =>
+          `<div class="feed-item">${item.cover ? `<img class="tcover" src="${escHtml(item.cover)}" alt="">` : '<span class="tcover fallback">♪</span>'}` +
+          `<div class="tmeta"><strong>${escHtml(item.song)}</strong><small>Added to <b>${escHtml(item.playlist)}</b></small></div>` +
+          `<span class="genre-pill">${escHtml(item.genre)}</span></div>`
+        ).join("");
+      }
+      if (!data.busy && !document.querySelector("input:focus,textarea:focus,select:focus")) {
         clearInterval(timer);
-        window.location.replace("/");
+        window.location.replace(window.location.pathname);
       }
     } catch (_) {}
-  }, 1200);
+  }, 900);
 }
 
 // Toggle + Create playlist box
@@ -74,33 +86,50 @@ document.querySelectorAll(".toggle-create").forEach(btn => {
   });
 });
 
-// Switch active playlist inside each canvas
-document.querySelectorAll(".pl-row[data-select]").forEach(row => {
+// Expand / minimize songs inline directly below each playlist
+document.querySelectorAll(".pl-row[data-toggle]").forEach(row => {
   row.addEventListener("click", event => {
-    if (event.target.closest("button")) return;
-    const side = row.dataset.side;
-    const listId = row.dataset.select;
-    const canvas = document.querySelector(`[data-canvas="${side}"]`);
-    if (!canvas) return;
-    canvas.querySelectorAll(".pl-row").forEach(r => r.classList.remove("is-selected"));
-    row.classList.add("is-selected");
-    canvas.querySelectorAll("tbody.track-group").forEach(tb => {
-      tb.hidden = tb.dataset.listId !== listId;
-    });
+    if (event.target.closest(".mini-move")) return;
+    const group = row.closest(".pl-group");
+    if (!group) return;
+    const open = group.classList.toggle("is-open");
+    const chev = row.querySelector(".chev");
+    if (chev) {
+      chev.textContent = open ? "▾" : "▸";
+      chev.setAttribute("aria-expanded", open ? "true" : "false");
+    }
   });
 });
 
-// Client-side search per canvas
+// Sync minimize/maximize arrow in collapsible details panels
+document.querySelectorAll("details.acc-panel").forEach(det => {
+  det.addEventListener("toggle", () => {
+    const arrow = det.querySelector("summary .sum-arrow");
+    if (arrow) arrow.textContent = det.open ? "▾" : "▸";
+  });
+});
+
+// Client-side search per canvas (expands matching playlists automatically)
 document.querySelectorAll(".canvas-search").forEach(input => {
   input.addEventListener("input", () => {
     const q = input.value.trim().toLowerCase();
     const canvas = document.querySelector(`[data-canvas="${input.dataset.side}"]`);
     if (!canvas) return;
-    canvas.querySelectorAll(".pl-row[data-search]").forEach(row => {
-      row.hidden = Boolean(q) && !row.dataset.search.includes(q);
-    });
-    canvas.querySelectorAll("tr.track-row[data-search]").forEach(tr => {
-      tr.hidden = Boolean(q) && !tr.dataset.search.includes(q);
+    canvas.querySelectorAll(".pl-group").forEach(group => {
+      const row = group.querySelector(".pl-row");
+      const plMatch = !q || (row && row.dataset.search && row.dataset.search.includes(q));
+      let trackHits = 0;
+      group.querySelectorAll("tr.track-row[data-search]").forEach(tr => {
+        const hit = !q || tr.dataset.search.includes(q);
+        tr.hidden = !hit;
+        if (hit) trackHits++;
+      });
+      group.hidden = Boolean(q) && !plMatch && trackHits === 0;
+      if (q && trackHits > 0 && !group.classList.contains("is-open")) {
+        group.classList.add("is-open");
+        const chev = group.querySelector(".chev");
+        if (chev) chev.textContent = "▾";
+      }
     });
   });
 });
@@ -157,9 +186,9 @@ document.querySelectorAll(".mini-move").forEach(btn => {
     const srcSide = btn.dataset.moveSide;
     const dstSide = srcSide === "active" ? "next" : "active";
     const dstCanvas = document.querySelector(`[data-canvas="${dstSide}"]`);
-    const selectedDst = dstCanvas ? dstCanvas.querySelector(".pl-row.is-selected") : null;
+    const openGroup = dstCanvas ? dstCanvas.querySelector(".pl-group.is-open .pl-row") : null;
     const targetPid = btn.dataset.moveKind === "track"
-      ? ((selectedDst && selectedDst.dataset.dropTarget) || "__liked__")
+      ? ((openGroup && openGroup.dataset.dropTarget) || "__liked__")
       : "";
     submitMove(srcSide, btn.dataset.moveKind, btn.dataset.moveId, targetPid);
   });

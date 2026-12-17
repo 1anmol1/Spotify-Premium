@@ -11,7 +11,7 @@ from urllib.request import Request, urlopen
 API = "https://api.spotify.com/v1"
 REDIRECT = "http://127.0.0.1:8765/callback"
 SETTINGS = Path("/var/data/mixport")
-READ = "user-read-private user-library-read user-follow-read playlist-read-private playlist-read-collaborative"
+READ = "user-read-private user-library-read user-follow-read playlist-read-private playlist-read-collaborative user-top-read user-read-recently-played user-read-currently-playing"
 WRITE = READ + " user-library-modify user-follow-modify playlist-modify-public playlist-modify-private"
 KINDS = {"track": "tracks", "album": "albums", "show": "shows", "episode": "episodes",
          "audiobook": "audiobooks", "artist": "following"}
@@ -651,27 +651,27 @@ def parse_rules(text):
     return mapping
 
 
-def sync_genres(api, profile, state, commit, progress=None):
-    """Match user rules + deterministic local genre map. Never send Spotify data to a model."""
+def sync_genres(api, profile, state, commit, progress=None, live=None):
+    """Match user rules, local genre map, and public user playlists. Never send Spotify data to an external AI."""
     prefix = state["prefix"]
     registry = state.setdefault("genres", {})
     rules = parse_rules(state.get("rules", ""))
     smart = bool(state.get("smart", False))
+    include_playlists = bool(state.get("include_playlists", False))
     cache = state.setdefault("genre_cache", {})
     lookups = 0
     tracks = {}
     groups = {}
     track_previews = []
-    if progress:
-        progress(15, "Reading Liked Songs…")
-    for row in pages(api, "/me/tracks?limit=50"):
-        song = (row or {}).get("track") or {}
+
+    def classify_song(song, added_at="", source_label="Liked Songs"):
+        nonlocal lookups
         uri = item_uri(song, ["track"])
         if not uri:
-            raise StopSync("An unavailable like prevented a complete read. Managed lists left alone.")
+            return None
         labels = set()
         artists = song.get("artists") or []
-        artist_names = [(artist or {}).get("name", "").strip().casefold() for artist in artists if (artist or {}).get("name")]
+        artist_names = [(a or {}).get("name", "").strip().casefold() for a in artists if (a or {}).get("name")]
         for name in artist_names:
             labels.update(rules.get(name, ()))
         if not labels and smart:
@@ -690,14 +690,46 @@ def sync_genres(api, profile, state, commit, progress=None):
                     cache[uri] = found
                     labels.add(found)
         tracks[uri] = labels
-        if len(track_previews) < 25:
-            card = track_card(song, (row or {}).get("added_at", ""))
-            if card:
-                track_previews.append(card)
+        card = track_card(song, added_at)
+        if card and len(track_previews) < 25 and source_label == "Liked Songs":
+            track_previews.append(card)
+        if live and card:
+            chosen = sorted(labels or {"Unclassified"})[0]
+            live({
+                "song": card["name"], "artist": card["artist"], "cover": card["cover"],
+                "genre": chosen, "playlist": "Liked · " + chosen, "source": source_label,
+            })
+        return uri
+
+    if progress:
+        progress(12, "Reading Liked Songs…")
+    for row in pages(api, "/me/tracks?limit=50"):
+        song = (row or {}).get("track") or {}
+        if not classify_song(song, (row or {}).get("added_at", ""), "Liked Songs"):
+            raise StopSync("An unavailable like prevented a complete read. Managed lists left alone.")
+
+    if progress:
+        progress(35, "Loading playlists…")
+    all_playlists = [p for p in pages(api, "/me/playlists?limit=50") if p and p.get("id")]
+    if include_playlists:
+        owned_user_pls = [p for p in all_playlists
+                          if (p.get("owner") or {}).get("id") == profile["id"]
+                          and not (p.get("description") or "").startswith(prefix)
+                          and (p.get("name") or "") != "Library mix"]
+        for idx, p in enumerate(owned_user_pls, 1):
+            if progress:
+                progress(35 + int(idx * 12 / max(len(owned_user_pls), 1)), f"Scanning playlist: {p.get('name','')[:24]}…")
+            for row in playlist_rows(api, p["id"]):
+                song = entry(row)
+                uri = item_uri(song, ["track"])
+                if uri and uri not in tracks and not row.get("is_local"):
+                    classify_song(song, row.get("added_at", ""), p.get("name", "Playlist"))
+
     for uri, labels in tracks.items():
         for label in sorted(labels or {""}):
             groups.setdefault(label, []).append(uri)
     expected = {}
+    summary = []
     for label, items in groups.items():
         for i, chunk in enumerate(batches(items, 10000), 1):
             title = "Liked · " + (label or "Unclassified")
@@ -705,10 +737,11 @@ def sync_genres(api, profile, state, commit, progress=None):
                 title += f" ({i})"
             key = hashlib.sha256(json.dumps([label, i]).encode()).hexdigest()
             expected[key] = (title, chunk)
+            summary.append({"genre": label or "Unclassified", "name": title, "count": len(chunk)})
+    state["genre_summary"] = sorted(summary, key=lambda x: (-x["count"], x["name"]))
 
     if progress:
-        progress(45, "Checking managed playlists…")
-    all_playlists = [p for p in pages(api, "/me/playlists?limit=50") if p and p.get("id")]
+        progress(50, "Checking managed playlists…")
     old_pl_tracks = {pl.get("id"): pl.get("tracks", []) for pl in (state.get("preview") or {}).get("playlists") or []}
     state["preview"] = {
         "playlists": [{
@@ -741,7 +774,7 @@ def sync_genres(api, profile, state, commit, progress=None):
     keys = sorted(set(expected) | set(registry))
     for idx, key in enumerate(keys, 1):
         if progress:
-            progress(50 + int(idx * 48 / max(len(keys), 1)), f"Updating genre playlist {idx}/{max(len(keys), 1)}…", idx, len(keys))
+            progress(52 + int(idx * 46 / max(len(keys), 1)), f"Updating genre playlist {idx}/{max(len(keys), 1)}…", idx, len(keys))
         name, desired = expected.get(key, ("", []))
         marker = prefix + key
         record = registry.get(key, {})
@@ -783,5 +816,93 @@ def sync_genres(api, profile, state, commit, progress=None):
         record.update(snapshot=last.get("snapshot_id"), digest=digest)
         commit()
     return len(tracks), len(expected)
+
+
+def recommend_similar(src_api, dst_api, seed_state, progress=None):
+    """Discover similar tracks for the destination account using official Spotify Search (limit<=10)."""
+    seeds = []
+    preview = (seed_state or {}).get("preview") or {}
+    liked = preview.get("liked") or preview.get("tracks") or []
+    seen_artists, existing_keys = set(), set()
+    for t in liked:
+        existing_keys.add((t.get("name", "").casefold(), t.get("artist", "").casefold()))
+        a = (t.get("artist") or "").strip()
+        if a and a != "Unknown artist" and a.casefold() not in seen_artists:
+            seen_artists.add(a.casefold())
+            seeds.append((a, f"Similar to {a}"))
+    for g in (seed_state or {}).get("genre_summary") or []:
+        gn = g.get("genre", "")
+        if gn and gn != "Unclassified":
+            seeds.append((f"{gn} hits", f"{gn} genre"))
+    if not seeds:
+        res = src_api.call("GET", "/me/tracks?limit=10") or {}
+        for row in res.get("items") or []:
+            card = track_card((row or {}).get("track") or {})
+            if card and card["artist"].casefold() not in seen_artists:
+                seen_artists.add(card["artist"].casefold())
+                seeds.append((card["artist"], f"Similar to {card['artist']}"))
+    if not seeds:
+        seeds = [("top hits", "Popular picks")]
+
+    candidates = []
+    seen_uris = set()
+    queries = seeds[:5]
+    for idx, (q, reason) in enumerate(queries, 1):
+        if progress:
+            progress(15 + int(idx * 55 / len(queries)), f"Finding similar tracks ({idx}/{len(queries)})…")
+        res = src_api.call("GET", "/search?" + urlencode({"q": q[:80], "type": "track", "limit": 10})) or {}
+        for song in (res.get("tracks") or {}).get("items") or []:
+            card = track_card(song)
+            if not card:
+                continue
+            sig = (card["name"].casefold(), card["artist"].casefold())
+            if card["uri"] in seen_uris or sig in existing_keys:
+                continue
+            seen_uris.add(card["uri"])
+            existing_keys.add(sig)
+            card["reason"] = reason
+            candidates.append(card)
+
+    if progress:
+        progress(80, "Filtering out songs already on New account…")
+    fresh = []
+    for group in batches(candidates, 40):
+        uris = [c["uri"] for c in group]
+        flags = dst_api.call("GET", "/me/library/contains?" + urlencode({"uris": ",".join(uris)}))
+        if isinstance(flags, list) and len(flags) == len(group):
+            for c, saved in zip(group, flags):
+                if saved is not True:
+                    fresh.append(c)
+        else:
+            fresh.extend(group)
+    return fresh[:16]
+
+
+def fetch_insights(api):
+    """Fetch Top Tracks, Top Artists, Recently Played, and Now Playing when scopes allow."""
+    data = {"top_tracks": [], "top_artists": [], "recent": [], "now_playing": None, "needs_reauth": False}
+    try:
+        top_t = api.call("GET", "/me/top/tracks?limit=12&time_range=short_term") or {}
+        for song in top_t.get("items") or []:
+            card = track_card(song)
+            if card:
+                data["top_tracks"].append(card)
+        top_a = api.call("GET", "/me/top/artists?limit=10&time_range=short_term") or {}
+        for a in top_a.get("items") or []:
+            if a and a.get("name"):
+                data["top_artists"].append({"name": a["name"][:50], "cover": cover_url(a), "uri": a.get("uri", "")})
+        rec = api.call("GET", "/me/player/recently-played?limit=12") or {}
+        for row in rec.get("items") or []:
+            card = track_card((row or {}).get("track") or {}, (row or {}).get("played_at", ""))
+            if card:
+                data["recent"].append(card)
+        now = api.call("GET", "/me/player/currently-playing") or {}
+        if now and now.get("item"):
+            card = track_card(now["item"])
+            if card:
+                data["now_playing"] = card
+    except (StopSync, ApiError):
+        data["needs_reauth"] = True
+    return data
 
 

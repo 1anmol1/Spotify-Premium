@@ -12,7 +12,8 @@ def stamp(epoch=None):
 
 
 def blank(client):
-    return {"client": client, "active": None, "next": None, "auto": False, "smart": True, "rules": "",
+    return {"client": client, "active": None, "next": None, "auto": False, "smart": True,
+            "include_playlists": False, "rules": "", "genre_summary": [], "recommendations": [], "insights": {},
             "prefix": "Mixport likes " + secrets.token_hex(12) + " / ", "genres": {},
             "snapshot": None, "copies": {}, "merge": {}, "preview": {}, "users": {}, "admin_auth": {}, "last": ""}
 
@@ -60,6 +61,7 @@ class Hub:
         self.last_click = 0
         self.status = "Ready"
         self.progress = {"pct": 0, "phase": "Idle", "done": 0, "total": 0}
+        self.live_feed = []
         self.due = time.time() + 3600
         self.expire()
         self.publish()
@@ -67,16 +69,25 @@ class Hub:
     def step(self, pct, phase, done=0, total=0):
         self.progress = {"pct": max(0, min(100, int(pct))), "phase": phase, "done": done, "total": total}
 
+    def push_live(self, item):
+        self.live_feed = (self.live_feed + [item])[-14:]
+
     def publish(self):
         d = self.data
         view = {k:d[k] for k in ("client", "rules", "auto", "last")}
         view["smart"] = d.get("smart", True)
+        view["include_playlists"] = bool(d.get("include_playlists", False))
+        view["genre_summary"] = d.get("genre_summary") or []
+        view["recommendations"] = d.get("recommendations") or []
+        view["insights"] = d.get("insights") or {}
         view["incomplete"] = d.get("incomplete", False)
         view["preview"] = d.get("preview") or {}
         dest = d.get("next") or {}
         view["next_preview"] = dest.get("preview") or {}
         view["next_auto"] = bool(dest.get("auto", False))
         view["next_smart"] = bool(dest.get("smart", True))
+        view["next_include_playlists"] = bool(dest.get("include_playlists", False))
+        view["next_genre_summary"] = dest.get("genre_summary") or []
         view["next_rules"] = dest.get("rules", "")
         view["users"] = sorted((d.get("users") or {}).keys())
         view["admin_email"] = (d.get("admin_auth") or {}).get("email", "")
@@ -116,11 +127,11 @@ class Hub:
                 sp.GATE.cancelled = True
             elif self.busy or sp.GATE.cancelled:
                 return "A task is running. Refresh before trying again."
-            elif job in ("sync", "snapshot", "merge", "transfer", "recover", "enable", "enable_target", "sync_target"):
+            elif job in ("sync", "snapshot", "merge", "transfer", "recover", "enable", "enable_target", "sync_target", "recommend", "insights"):
                 if time.monotonic() < self.last_click + 15 and self.last_click:
                     return "Wait 15 seconds between manual jobs."
                 self.last_click = time.monotonic()
-            elif job in ("move", "create_playlist", "dedupe_playlist"):
+            elif job in ("move", "create_playlist", "dedupe_playlist", "add_rec"):
                 if time.monotonic() < self.last_click + 2 and self.last_click:
                     return "Wait a moment before the next move."
                 self.last_click = time.monotonic()
@@ -142,6 +153,7 @@ class Hub:
                 return
             try:
                 self.expire()
+                self.live_feed = []
                 self.step(5, "Starting…")
                 self.perform(job, arg)
             except (sp.SignInNeeded, sp.StopSync, sp.ApiError) as error:
@@ -387,6 +399,61 @@ class Hub:
             self.open(dest)
             self.promote(dest)
             return
+        if job == "recommend":
+            src_api, _ = self.open(active)
+            dst_acct = dest or active
+            dst_api, _ = (self.open(dst_acct) if dst_acct is not active else (src_api, None))
+            recs = sp.recommend_similar(src_api, dst_api, d, progress=self.step)
+            d["recommendations"] = recs
+            self.status = f"Found {len(recs)} similar songs not yet saved on {'New account' if dest else 'your account'}."
+            d["last"] = stamp()
+            return
+        if job == "add_rec":
+            dst_acct = dest or active
+            dst_api, dst_profile = self.open(dst_acct)
+            uri = (arg or {}).get("uri", "")
+            target_pid = (arg or {}).get("target") or "__liked__"
+            recs = d.get("recommendations") or []
+            if uri == "__all__":
+                uris = [r["uri"] for r in recs if r.get("uri")]
+                if not uris:
+                    raise sp.StopSync("No recommended songs left to add.")
+                if target_pid == "__liked__":
+                    for group in sp.batches(uris, 40):
+                        flags = dst_api.call("GET", "/me/library/contains?" + sp.urlencode({"uris": ",".join(group)}))
+                        missing = [u for u, f in zip(group, flags) if f is not True] if isinstance(flags, list) else group
+                        if missing:
+                            dst_api.call("PUT", "/me/library?" + sp.urlencode({"uris": ",".join(missing)}))
+                else:
+                    existing = set(sp.entry(row).get("uri") for row in sp.playlist_rows(dst_api, target_pid) if sp.entry(row).get("uri"))
+                    missing = [u for u in uris if u not in existing]
+                    for group in sp.batches(missing, 100):
+                        dst_api.call("POST", f"/playlists/{target_pid}/items", {"uris": group})
+                d["recommendations"] = []
+                if dest:
+                    dest["preview"] = sp.preview_library(dst_api, dst_profile)
+                else:
+                    d["preview"] = sp.preview_library(dst_api, dst_profile)
+                self.status = f"Added {len(uris)} recommended songs to {'New' if dest else 'Current'} account."
+            else:
+                res = sp.transfer_item(dst_api, dst_api, dst_profile, "track", uri, target_pid)
+                d["recommendations"] = [r for r in recs if r.get("uri") != uri]
+                if dest:
+                    dest["preview"] = sp.preview_library(dst_api, dst_profile)
+                else:
+                    d["preview"] = sp.preview_library(dst_api, dst_profile)
+                self.status = res["message"]
+            d["last"] = stamp()
+            return
+        if job == "insights":
+            acct = dest if ((arg or {}).get("side") == "next" and dest) else active
+            api, _ = self.open(acct)
+            self.step(40, "Loading Top Tracks & Recently Played…")
+            d["insights"] = sp.fetch_insights(api)
+            self.status = ("Reconnect Spotify once to grant Top Tracks & Recently Played permissions."
+                           if d["insights"].get("needs_reauth") else "Loaded Top Tracks, Top Artists & Recently Played.")
+            d["last"] = stamp()
+            return
         if job in ("enable_target", "sync_target"):
             if not dest:
                 raise sp.StopSync("Connect a destination account first.")
@@ -395,14 +462,15 @@ class Hub:
             dest.setdefault("genres", {})
             dest.setdefault("creating", {})
             if job == "enable_target":
-                rules_text = arg.get("rules", "") if isinstance(arg, dict) else (arg or "")
+                rules_text = arg.get("rules", dest.get("rules", "")) if isinstance(arg, dict) else (arg or "")
                 sp.parse_rules(rules_text)
                 dest["rules"] = rules_text
                 dest["smart"] = bool(arg.get("smart", True)) if isinstance(arg, dict) else True
+                dest["include_playlists"] = bool(arg.get("include_playlists", False)) if isinstance(arg, dict) else False
                 dest["auto"] = True
             if dest.get("auto"):
-                count, lists = sp.sync_genres(t_api, t_profile, dest, self.save, progress=self.step)
-                self.status = f"New account: categorized {count} likes across {lists} genre playlists."
+                count, lists = sp.sync_genres(t_api, t_profile, dest, self.save, progress=self.step, live=self.push_live)
+                self.status = f"New account: categorized {count} songs across {lists} genre playlists."
             else:
                 self.step(50, "Loading destination covers…")
                 dest["preview"] = sp.preview_library(t_api, t_profile)
@@ -412,14 +480,15 @@ class Hub:
         api, profile = self.open(active)
         if job in ("sync", "enable"):
             if job == "enable":
-                rules_text = arg.get("rules", "") if isinstance(arg, dict) else (arg or "")
+                rules_text = arg.get("rules", d.get("rules", "")) if isinstance(arg, dict) else (arg or "")
                 sp.parse_rules(rules_text)
                 d["rules"] = rules_text
                 d["smart"] = bool(arg.get("smart", True)) if isinstance(arg, dict) else d.get("smart", True)
+                d["include_playlists"] = bool(arg.get("include_playlists", False)) if isinstance(arg, dict) else False
                 d["auto"] = True
             if d["auto"]:
-                count, lists = sp.sync_genres(api, profile, d, self.save, progress=self.step)
-                self.status = f"Checked {count} likes across {lists} populated playlists."
+                count, lists = sp.sync_genres(api, profile, d, self.save, progress=self.step, live=self.push_live)
+                self.status = f"Categorized {count} songs across {lists} genre playlists."
             else:
                 self.step(40, "Loading playlists and covers…")
                 d["preview"] = sp.preview_library(api, profile)
@@ -428,7 +497,7 @@ class Hub:
                 try:
                     t_api, t_profile = self.open(dest)
                     if dest.get("auto"):
-                        sp.sync_genres(t_api, t_profile, dest, self.save)
+                        sp.sync_genres(t_api, t_profile, dest, self.save, live=self.push_live)
                     else:
                         dest["preview"] = sp.preview_library(t_api, t_profile)
                 except Exception:

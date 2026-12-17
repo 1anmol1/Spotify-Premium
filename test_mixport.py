@@ -46,12 +46,25 @@ class Account:
                         pl['songs'].insert(pos + offset, u)
                 pl['snapshot_id']=str(int(pl['snapshot_id'])+1)
                 return {}
-            return dict(items=[{'item':{'uri':t}} for t in pl['songs']],next=None)
+            return dict(items=[{'item':{'uri':t,'name':t,'artists':[{'name':'Example Band'}]}} for t in pl['songs']],next=None)
         if p=='/search':
+            if 'track' in q.get('type', [''])[0]:
+                return {'tracks':{'items':[
+                    {'uri':'spotify:track:sim1','name':'Similar Beat','artists':[{'name':'Example Band'}],'album':{'name':'Sim Album'},'duration_ms':195000},
+                    {'uri':'spotify:track:a','name':'track a','artists':[{'name':'Example Band'}],'album':{'name':'A'},'duration_ms':180000},
+                ]}}
             return {'playlists':{'items':[
                 {'name':'Best Phonk Gym Mix','description':'brazilian phonk vibes','owner':{'id':'other_user'}},
                 {'name':'Spotify Editorial','description':'rock','owner':{'id':'spotify'}},
             ]}}
+        if p=='/me/top/tracks':
+            return {'items':[{'uri':'spotify:track:a','name':'Top Song','artists':[{'name':'Example Band'}],'album':{'name':'Top'},'duration_ms':200000}]}
+        if p=='/me/top/artists':
+            return {'items':[{'name':'Example Band','uri':'spotify:artist:1'}]}
+        if p=='/me/player/recently-played':
+            return {'items':[{'track':{'uri':'spotify:track:b','name':'Recent Song','artists':[{'name':'Example Band'}],'album':{'name':'Rec'},'duration_ms':180000},'played_at':'2026-12-17T10:00:00Z'}]}
+        if p=='/me/player/currently-playing':
+            return {}
         if p.startswith('/playlists/'):
             pl=self.playlists[p.split('/')[2]]
             if m=='PUT': pl.update(body)
@@ -388,6 +401,47 @@ class Tests(unittest.TestCase):
                 ok_boss = boss_c.post("/login", data={"email": "boss@example.com", "password": "AdminCustomPass9!"})
                 self.assertEqual(ok_boss.status_code, 200)
                 self.assertIn("boss@example.com", ok_boss.text)
+
+    def test_live_genres_include_playlists_and_discover(self):
+        # Enable categorization including songs inside owned playlists + live feed
+        self.old.playlists["mylist"]["songs"] = [track("c")]
+        self.h.perform("enable", {"smart": True, "include_playlists": True})
+        self.assertTrue(self.h.live_feed)
+        self.assertTrue(any(g["genre"] == "Phonk" for g in self.h.data["genre_summary"]))
+        # Playlist track("c") should also be included in categorized tracks
+        phonk_pl = next(p for p in self.old.playlists.values() if p["name"] == "Liked · Phonk")
+        self.assertIn(track("c"), phonk_pl["songs"])
+
+        # Recommend similar tracks for New account (filters out track("a") already on New) & add one
+        self.connect("target")
+        self.new.items.add(track("a"))
+        self.h.perform("recommend")
+        recs = self.h.data["recommendations"]
+        self.assertEqual([r["uri"] for r in recs], ["spotify:track:sim1"])
+        self.h.perform("add_rec", {"uri": "spotify:track:sim1", "target": "__liked__"})
+        self.assertIn("spotify:track:sim1", self.new.items)
+        self.assertEqual(self.h.data["recommendations"], [])
+
+        # Fetch insights
+        self.h.perform("insights", {"side": "active"})
+        self.assertEqual(self.h.data["insights"]["top_artists"][0]["name"], "Example Band")
+
+        # UI pages check: inline playlist accordion, tooltips, no rules textarea on /genres, /discover page
+        base = "https://example.test"
+        website = app.build(self.client, base, self.passwd, self.key, self.root)
+        website.state.hub.data = self.h.data
+        website.state.hub.publish()
+        with TestClient(website, base_url=base, headers={"Origin": base}) as c:
+            home = c.post("/login", data={"password": self.passwd})
+            self.assertIn("inline-songs", home.text)
+            self.assertIn("data-tip=", home.text)
+            genres = c.get("/genres")
+            self.assertEqual(genres.status_code, 200)
+            self.assertIn("live-feed", genres.text)
+            self.assertNotIn("Genre = Artist", genres.text)
+            discover = c.get("/discover")
+            self.assertEqual(discover.status_code, 200)
+            self.assertIn("Similar Song Recommendations", discover.text)
 
 
 if __name__=="__main__":
