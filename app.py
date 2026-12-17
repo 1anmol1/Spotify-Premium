@@ -59,7 +59,7 @@ def page(title, body, code=200, nav=None, active_path="/", auth_mode=False, play
     )
     return HTMLResponse(f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#121212"><meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#121212"><meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/apple.png">
 <link rel="icon" href="/icon-192.png"><link rel="stylesheet" href="/app.css">
@@ -397,7 +397,7 @@ def render_player_bar(v, csrf):
         '<button type="button" class="pb-btn pb-sm" data-cmd="next" data-tip="Next track">⏭</button>'
         '<button type="button" class="pb-btn pb-sm" data-cmd="repeat" data-tip="Cycle repeat mode">↻</button>'
         '</div>'
-        '<div class="pb-prog"><span id="pb-cur">0:00</span><div class="pb-trackbar"><div id="pb-fill" class="pb-fill"></div></div><span id="pb-dur">0:00</span></div>'
+        '<div class="pb-prog"><span id="pb-cur">0:00</span><progress id="pb-fill" class="pb-progress" max="100" value="0">0%</progress><span id="pb-dur">0:00</span></div>'
         '</div>'
         '<div class="pb-right">'
         f'{acct_switch}'
@@ -420,7 +420,7 @@ def hero_html(hub, refresh_path="/"):
     html = (f'<section class="{hero_cls}"><div class="hero-row"><strong>{eq}{state}</strong>'
             f'<a class="refresh" href="{esc(refresh_path)}">Refresh ↻</a></div>'
             f'<p role="status">{esc(hub.status)}</p>'
-            f'<div class="progress-wrap"><div class="progress-track"><div class="progress-fill" style="width:{pct}%"></div></div>'
+            f'<div class="progress-wrap"><progress class="progress-track" max="100" value="{pct}">{pct}%</progress>'
             f'<div class="progress-meta"><small id="phase">{esc(prog["phase"] if hub.busy else (v["last"] or "Ready"))}</small>'
             f'<small id="pct">{pct}%</small></div></div></section>')
     if hub.busy:

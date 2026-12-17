@@ -134,12 +134,18 @@ button:disabled { opacity: .55; cursor: wait; transform: none; }
 .eq i:nth-child(3) { animation-delay: .4s; }
 
 .progress-wrap { margin-top: 4px; }
-.progress-track { height: 6px; background: #0b0b0b; border-radius: 999px; overflow: hidden; border: 1px solid #2b2b2b; }
-.progress-fill {
-  height: 100%; background: linear-gradient(90deg, var(--green), var(--green-hi), var(--green));
-  background-size: 200% 100%; border-radius: 999px; transition: width .35s ease;
+progress.progress-track {
+  appearance: none; -webkit-appearance: none; display: block; width: 100%; height: 6px;
+  background: #0b0b0b; border-radius: 999px; overflow: hidden; border: 1px solid #2b2b2b;
 }
-.hero.is-busy .progress-fill { animation: shimmer 1.3s linear infinite; }
+progress.progress-track::-webkit-progress-bar { background: #0b0b0b; border-radius: 999px; }
+progress.progress-track::-webkit-progress-value {
+  background: linear-gradient(90deg, var(--green), var(--green-hi), var(--green)); border-radius: 999px;
+}
+progress.progress-track::-moz-progress-bar {
+  background: linear-gradient(90deg, var(--green), var(--green-hi), var(--green)); border-radius: 999px;
+}
+.hero.is-busy progress.progress-track { animation: shimmer 1.3s linear infinite; }
 .progress-meta { margin-top: 4px; }
 
 /* 3-Pane Spotify Wide Workspace */
@@ -660,8 +666,13 @@ body.auth-body { background: #121212; }
 .pb-btn.pb-main { width: 36px; height: 36px; min-height: 36px; background: #fff; color: #000; font-size: 14px; }
 .pb-btn.pb-main:hover { background: var(--green-hi); color: #000; transform: scale(1.04); }
 .pb-prog { display: flex; align-items: center; gap: 8px; width: 100%; font-size: 11px; color: var(--muted); }
-.pb-trackbar { flex: 1; height: 4px; background: #2c2c2c; border-radius: 999px; overflow: hidden; }
-.pb-fill { width: 0%; height: 100%; background: var(--green-hi); transition: width .25s ease; }
+progress.pb-progress {
+  appearance: none; -webkit-appearance: none; flex: 1; height: 4px; width: 100%;
+  background: #2c2c2c; border-radius: 999px; overflow: hidden; border: 0;
+}
+progress.pb-progress::-webkit-progress-bar { background: #2c2c2c; border-radius: 999px; }
+progress.pb-progress::-webkit-progress-value { background: var(--green-hi); border-radius: 999px; }
+progress.pb-progress::-moz-progress-bar { background: var(--green-hi); border-radius: 999px; }
 .pl-acct-sel, .pb-dev-sel {
   width: auto; min-height: 30px; padding: 4px 8px; margin: 0; font-size: 11.5px;
   max-width: 120px; border-radius: 999px; background: #1c1c1c; border-color: #333;

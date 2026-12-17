@@ -207,6 +207,9 @@ class Tests(unittest.TestCase):
             self.assertEqual(c.get("/callback?state=bad&code=bad").status_code,400)
             login=c.post("/login",data={"password":self.passwd})
             self.assertIn("Your library",login.text)
+            self.assertNotIn("style=", login.text)
+            self.assertIn("mobile-web-app-capable", login.text)
+            self.assertNotIn("apple-mobile-web-app-capable", login.text)
             self.assertEqual(login.headers["cache-control"],"no-store")
             self.assertEqual(c.get("/.env").status_code,404)
             nonce=re.search('name="nonce" value="([^"]+)"',login.text)[1]

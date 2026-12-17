@@ -61,7 +61,7 @@ function escHtml(s) {
 }
 
 if (document.querySelector("#busy")) {
-  const fill = document.querySelector(".progress-fill");
+  const fill = document.querySelector(".progress-track");
   const phase = document.querySelector("#phase");
   const pct = document.querySelector("#pct");
   const statusEl = document.querySelector('[role="status"]');
@@ -74,7 +74,7 @@ if (document.querySelector("#busy")) {
       const data = await res.json();
       if (statusEl && data.status) statusEl.textContent = data.status;
       if (data.progress) {
-        if (fill) fill.style.width = `${data.progress.pct || 0}%`;
+        if (fill) fill.value = Number(data.progress.pct) || 0;
         if (phase) phase.textContent = data.progress.phase || "Working…";
         if (pct) pct.textContent = `${data.progress.pct || 0}%`;
       }
@@ -797,7 +797,7 @@ function renderPlayerUI(st) {
   if (st.duration_ms && fill && cur && dur) {
     cur.textContent = fmtMs(st.progress_ms || 0);
     dur.textContent = fmtMs(st.duration_ms);
-    fill.style.width = `${Math.min(100, Math.round(((st.progress_ms || 0) / st.duration_ms) * 100))}%`;
+    fill.value = Math.min(100, Math.round(((st.progress_ms || 0) / st.duration_ms) * 100));
   }
   if (devSel && Array.isArray(st.devices)) {
     const prev = devSel.value;
