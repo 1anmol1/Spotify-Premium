@@ -532,7 +532,9 @@ progress.progress-track::-moz-progress-bar {
 }
 .mini-move:hover, .mini-play:hover, .mini-queue:hover { background: var(--green); color: #000; }
 .mini-play { color: #fff; padding: 3px 7px; }
-.mini-queue { color: var(--muted); font-size: 11px; padding: 3px 6px; }
+.mini-queue { color: #d4d4d4; padding: 4px 6px; display: inline-flex; align-items: center; justify-content: center; }
+#sd-queue { display: inline-flex; align-items: center; gap: 6px; }
+.q-ico { display: block; flex-shrink: 0; }
 .mini-dedupe { color: #ff7a85; border-color: #6b2931; }
 .mini-dedupe:hover { background: var(--danger); color: #fff; }
 .cs-sort {

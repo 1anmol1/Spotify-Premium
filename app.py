@@ -87,6 +87,10 @@ HEART_SVG = ('<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"
              '<path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" fill="currentColor"/></svg>')
 NOTE_SVG = ('<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">'
             '<path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z" fill="currentColor"/></svg>')
+QUEUE_SVG = ('<svg class="q-ico" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">'
+             '<rect x="3" y="4" width="18" height="6" rx="3" fill="none" stroke="currentColor" stroke-width="2.1"/>'
+             '<path d="M3 14.5h18M3 19.5h18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>'
+             '</svg>')
 
 
 def avatar_html(url, label, tip=""):
@@ -131,7 +135,7 @@ def render_table(tracks, list_id, side, has_other, owned_pl=False):
         else:
             dup_badge = ""
         play_btn = f'<button type="button" class="mini-play" data-play-uri="{uri}" data-play-side="{side}" data-tip="Play on active Spotify device">▶</button>' if uri else ""
-        q_btn = f'<button type="button" class="mini-queue" data-queue-uri="{uri}" data-play-side="{side}" data-tip="Add song to Spotify queue">+Q</button>' if uri else ""
+        q_btn = f'<button type="button" class="mini-queue" aria-label="Add to queue" data-queue-uri="{uri}" data-play-side="{side}" data-tip="Add song to Spotify queue">{QUEUE_SVG}</button>' if uri else ""
         dedupe_btn = (f'<button type="button" class="mini-dedupe" data-dedupe-side="{side}" '
                       f'data-dedupe-pid="{esc(list_id)}" data-dedupe-uri="{uri}" '
                       f'data-tip="Remove duplicate copy">✕</button>' if (dup and owned_pl) else "")
@@ -390,7 +394,7 @@ def render_center_stage(v, csrf, has_both):
             f'<p id="sd-meta" class="note"></p></div></div>'
             f'<div class="cs-toolbar">'
             f'<button type="button" id="sd-play" class="play-btn" data-tip="Play song on active Spotify device (Premium)">▶</button>'
-            f'<button type="button" id="sd-queue" class="pill-btn sub" data-tip="Add song to Spotify queue">+ Queue</button>'
+            f'<button type="button" id="sd-queue" class="pill-btn sub" data-tip="Add song to Spotify queue">{QUEUE_SVG} Add to queue</button>'
             f'<a id="sd-open-spotify" href="https://open.spotify.com/" target="_blank" rel="noopener noreferrer" class="pill-btn sub nav-link-btn" data-tip="Open track directly in Spotify app or web">Open in Spotify ↗</a>'
             f'<button type="button" id="sd-move-liked" class="pill-btn" data-tip="Save song to opposite account Liked Songs">♥ Save to opposite Liked</button>'
             f'<div class="add-pl-wrap"><select id="sd-pl-select" aria-label="Select playlist"><option value="__liked__">Liked Songs</option>{pl_opts}</select>'
@@ -669,7 +673,7 @@ def dashboard_discover(hub, nav):
     for r in s_res:
         r_uri = esc(r.get("uri", ""))
         play_b = f'<button type="button" class="mini-play" data-play-uri="{r_uri}" data-play-side="active" data-tip="Play song (Premium)">▶</button>'
-        q_b = f'<button type="button" class="mini-queue" data-queue-uri="{r_uri}" data-play-side="active" data-tip="Queue song">+Q</button>'
+        q_b = f'<button type="button" class="mini-queue" aria-label="Add to queue" data-queue-uri="{r_uri}" data-play-side="active" data-tip="Add song to Spotify queue">{QUEUE_SVG}</button>'
         add_b = f("discover/add_rec", "+ Add", '<input type="hidden" name="uri" value="' + r_uri + '">', kind="pill-btn", attrs='data-tip="Save track to destination account"')
         s_rows.append(
             f'<tr><td><div class="tcell">{cover_html(r.get("cover"), "tcover")}'
