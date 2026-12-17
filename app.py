@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 from dotenv import load_dotenv
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
-from starlette.responses import Response, HTMLResponse, RedirectResponse
+from starlette.responses import Response, HTMLResponse, JSONResponse, RedirectResponse
 from starlette.routing import Route
 
 import spotify_transfer as sp
@@ -22,7 +22,8 @@ STATIC = {"app.css":"text/css", "app.js":"text/javascript", "sw.js":"text/javasc
           "apple.png":"image/png"}
 HEADERS = {"Cache-Control":"no-store", "Referrer-Policy":"same-origin", "X-Content-Type-Options":"nosniff",
            "X-Frame-Options":"DENY", "Strict-Transport-Security":"max-age=31536000",
-           "Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+           "Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'self'; "
+           "img-src 'self' https://*.scdn.co https://*.spotifycdn.com; "
            "manifest-src 'self'; connect-src 'self'; worker-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}
 COOKIE = "__Host-mixport"
 
@@ -51,58 +52,139 @@ def go(path="/"):
     return RedirectResponse(path, status_code=303, headers=HEADERS)
 
 
-def form(token, action, label, content="", kind=""):
-    return (f'<form action="/{action}" method="post"><input type="hidden" name="nonce" value="{token}">'
+def form(token, action, label, content="", kind="", attrs=""):
+    return (f'<form action="/{action}" method="post" {attrs}><input type="hidden" name="nonce" value="{token}">'
             f'{content}<button class="{kind}">{esc(label)}</button></form>')
+
+
+def avatar_html(url, label):
+    if url and url.startswith("https://"):
+        return f'<img class="avatar" src="{esc(url)}" alt="" width="48" height="48">'
+    ch = esc((label or "S")[:1].upper())
+    return f'<span class="avatar fallback" aria-hidden="true">{ch}</span>'
+
+
+def cover_html(url, cls="cover"):
+    if url and url.startswith("https://"):
+        return f'<img class="{cls}" src="{esc(url)}" alt="" loading="lazy">'
+    return f'<span class="{cls} fallback" aria-hidden="true">♪</span>'
 
 
 def dashboard(hub, csrf):
     v = hub.view
-    def f(action, label, extra="", kind=""):
-        return form(csrf, action, label, '<input type="hidden" name="revision" value="' + v["rev"] + '">' + extra, kind)
-    def person(a):
-        return esc(a[0]) + ' <small>App …' + esc(a[1]) + '</small>'
+    def f(action, label, extra="", kind="", attrs=""):
+        return form(csrf, action, label, '<input type="hidden" name="revision" value="' + v["rev"] + '">' + extra, kind, attrs)
+    def person_card(role, a, draggable=False):
+        drag = ' id="source-card" draggable="true"' if draggable else ""
+        hint = '<small class="drag-hint">Drag to destination to transfer</small>' if draggable else ""
+        return (f'<div class="acct-card {"is-active" if role=="Current" else "is-dest"}"{drag}>'
+                f'<div class="acct-top">{avatar_html(a[2] if len(a)>2 else "", a[0])}'
+                f'<div><span class="role-tag">{esc(role)}</span>'
+                f'<strong>{esc(role)} · {esc(a[0])}</strong>'
+                f'<small>App …{esc(a[1])}</small></div></div>{hint}</div>')
+
     active, dest = v["active"], v["next"]
-    state = "Working" if hub.busy else ("Hourly checks on" if v["auto"] else "Manual mode")
-    html = (f'<section class="hero"><strong>{state}</strong><p role="status">{esc(hub.status)}</p>'
-            f'<small>Last check · {esc(v["last"] or "No checks yet")}</small><a class="refresh" href="/">Refresh status ↻</a></section>')
+    preview = v.get("preview") or {}
+    playlists = preview.get("playlists") or []
+    tracks = preview.get("tracks") or []
+    prog = hub.progress or {"pct": 0, "phase": "Idle"}
+    pct = prog["pct"] if hub.busy else (100 if active and v["last"] else 0)
+    state = "Syncing" if hub.busy else ("Hourly checks on" if v["auto"] else ("Connected" if active else "Start here"))
+    hero_cls = "hero is-busy" if hub.busy else "hero"
+    eq = '<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>' if (hub.busy or v["auto"]) else ""
+    html = (f'<section class="{hero_cls}"><div class="hero-row"><strong>{eq}{state}</strong>'
+            f'<a class="refresh" href="/">Refresh ↻</a></div>'
+            f'<p role="status">{esc(hub.status)}</p>'
+            f'<div class="progress-wrap"><div class="progress-track"><div class="progress-fill" style="width:{pct}%"></div></div>'
+            f'<div class="progress-meta"><small id="phase">{esc(prog["phase"] if hub.busy else (v["last"] or "Ready"))}</small>'
+            f'<small id="pct">{pct}%</small></div></div></section>')
     if hub.busy:
         html += '<span id="busy" hidden></span>'
-    html += "<section><h2>Spotify accounts</h2>"
-    html += ("<p>Current · " + person(active) + "</p>" if active else
-             "<p>Start with the account that holds your music. Check the listener ID before confirming.</p>")
-    if dest:
-        html += "<p>Destination · " + person(dest) + "</p>"
-        html += ("<p>Transfer adds existing saves and follows, makes private copies of owned playlists and "
-                 "forgets the previous login after verification. Same listener with a new app only switches access. "
-                 "Partial writes may remain if a request fails.</p>" + f("transfer","Transfer setup"))
-        if v["backup"]:
-            html += f'<p>Snapshot expires {esc(v["backup"])}. Later changes will be missed.</p>' + f("recover","Use temporary snapshot",kind="sub")
-        if v.get("incomplete"):
-            html += f("accept","Finish without skipped items",'<label>Type ACCEPT to forget the old login despite skipped items<input name="decision" required pattern="ACCEPT"></label>',"danger")
-        html += f("cancel","Cancel destination",kind="sub")
-    html += f("authorize","Connect or switch Spotify account" if not dest else "Reconnect a listener",kind="sub" if dest else "") + "</section>"
+
+    html += '<section class="stage"><h2>Old → New Transfer</h2><div class="accounts-grid">'
     if active:
-        html += ('<section><h2>Liked Songs</h2><p>Match the artist names you enter. Unmatched likes go to '
-                 '<b>Liked · Unclassified</b>. Unlikes and rule changes remove songs from managed lists. '
-                 'Keep personal edits in separate playlists.</p>')
-        html += f("enable","Save rules & enable hourly checks",
-                  '<label>One genre and artist per line<textarea name="rules" rows="4" maxlength="5000" '
-                  'placeholder="Pop = Example Artist&#10;Indie = Example Band">' + esc(v["rules"]) + '</textarea></label>')
-        if v["auto"]:
-            html += f("sync","Sync now",kind="sub") + f("pause","Pause hourly checks",kind="sub")
+        html += person_card("Current", active, draggable=bool(dest))
+    else:
+        html += ('<div class="acct-card is-empty"><span class="role-tag">Step 1 · Old</span>'
+                 '<strong>Connect old Spotify</strong><small>Start with the account holding your library.</small></div>')
+
+    bridge_cls = "bridge is-flowing" if (active and dest and hub.busy) else ("bridge is-ready" if (active and dest) else "bridge")
+    html += f'<div class="{bridge_cls}" aria-hidden="true"><span></span><span></span><span></span></div>'
+
+    if dest:
+        html += (f'<div id="drop-target" class="drop-zone">{person_card("Destination", dest)}'
+                 f'<div class="drop-label">Drop Old account here or tap Transfer</div></div>')
+    else:
+        html += ('<div id="drop-target" class="acct-card is-empty"><span class="role-tag">Step 2 · New</span>'
+                 '<strong>Connect new Spotify</strong><small>Authorize your destination account next.</small></div>')
+    html += '</div>'
+
+    if dest:
+        html += ('<p class="note">Adds saved items, creates private playlist copies, and forgets the old login once verified.</p>'
+                 + f("transfer", "Transfer setup", attrs='id="transfer-form"'))
+        if v["backup"]:
+            html += f'<p class="note">Snapshot expires {esc(v["backup"])}.</p>' + f("recover", "Use temporary snapshot", kind="sub")
+        if v.get("incomplete"):
+            html += f("accept", "Finish without skipped items", '<label>Type ACCEPT to confirm<input name="decision" required pattern="ACCEPT"></label>', "danger")
+        html += f("cancel", "Cancel destination", kind="sub")
+    html += f("authorize", "Connect old or switch account" if not active else ("Connect new account" if not dest else "Reconnect an account"), kind="sub" if dest else "") + '</section>'
+
+    if active:
+        html += '<section><h2>Your Library Covers</h2>'
+        if playlists:
+            cards = "".join(
+                f'<div class="pl-card">{cover_html(p.get("cover"))}<strong>{esc(p.get("name",""))}</strong>'
+                f'<small>{"Owned" if p.get("owned") else "Saved"}'
+                f'{(" · " + str(p["count"]) + " items") if p.get("count") is not None else ""}</small></div>'
+                for p in playlists
+            )
+            html += f'<div class="cover-rail">{cards}</div>'
         else:
-            html += f("sync","Check connection",kind="sub")
-        html += '</section><details><summary>Merge songs</summary><p>Combine Liked Songs and owned playlists into a private Library mix, once per tap. Match by track ID, preserve existing entries and skip episodes. Max 10,000 unique songs.</p>' + f("merge","Update Library mix") + '</details>'
-        html += ('<details><summary>Change developer app</summary><p>Register the same callback under another eligible app. '
-                 'Use this only for a legitimate migration. Sign in as the receiving listener.</p>'
-                 f'<code>{esc(sp.REDIRECT)}</code>' + f("authorize","Authorize replacement app",
+            html += '<p class="note">Tap below to load your playlist covers, liked songs, and connection status.</p>'
+        html += f("sync", "Refresh covers & check connection" if not v["auto"] else "Sync now", kind="sub") + '</section>'
+
+        # Extract existing genre labels for quick drag-drop chips
+        existing_genres = []
+        for line in (v["rules"] or "").splitlines():
+            lbl, sep, _ = line.partition("=")
+            lbl = lbl.strip()
+            if sep and lbl and lbl not in existing_genres:
+                existing_genres.append(lbl)
+        for preset in ("Bollywood", "Pop", "Hip Hop", "Indie"):
+            if preset not in existing_genres and len(existing_genres) < 6:
+                existing_genres.append(preset)
+
+        html += '<section id="likes-section"><h2>Liked Songs → Playlists</h2>'
+        if tracks:
+            chips = "".join(f'<button type="button" class="genre-chip" data-genre="{esc(g)}">+ {esc(g)}</button>' for g in existing_genres)
+            chips += '<button type="button" class="genre-chip is-new" data-genre="__new__">+ New genre</button>'
+            tcards = "".join(
+                f'<div class="track-card" draggable="true" data-artist="{esc(t.get("artist",""))}">'
+                f'{cover_html(t.get("cover"), "tcover")}'
+                f'<div class="tmeta"><strong>{esc(t.get("name",""))}</strong><small>{esc(t.get("artist",""))}</small></div>'
+                f'<span class="drag-pill">Drag</span></div>'
+                for t in tracks
+            )
+            html += (f'<p class="note">Drag a song onto a genre pill (or tap a song, then a genre) to add a rule.</p>'
+                     f'<div class="genre-chips">{chips}</div><div class="track-rail">{tcards}</div>')
+        else:
+            html += '<p class="note">Enter <code>Genre = Artist</code> rules below. Unmatched likes go to <b>Liked · Unclassified</b>.</p>'
+        html += f("enable", "Save rules & enable hourly checks",
+                  '<label>Artist rules (one Genre = Artist per line)<textarea id="rules-box" name="rules" rows="4" maxlength="5000" '
+                  'placeholder="Pop = Taylor Swift&#10;Bollywood = Arijit Singh">' + esc(v["rules"]) + '</textarea></label>')
+        if v["auto"]:
+            html += f("pause", "Pause hourly checks", kind="sub")
+        html += '</section>'
+
+        html += '<details><summary>Merge songs into Library mix</summary><p>Combine Liked Songs and owned playlists into one private <b>Library mix</b> playlist (max 10,000 tracks, skips episodes).</p>' + f("merge", "Update Library mix") + '</details>'
+        html += ('<details><summary>Change developer app</summary><p>Register this exact callback under another eligible Spotify app:</p>'
+                 f'<code>{esc(sp.REDIRECT)}</code>' + f("authorize", "Authorize replacement app",
                  '<label>Replacement Client ID<input name="client" pattern="[a-fA-F0-9]{32}" required></label>') +
-                 '<p>If the old app is about to lose access, prepare an encrypted snapshot first. It expires in one hour.</p>'
-                 + f("snapshot","Prepare temporary snapshot",kind="sub") + '</details>')
-    html += ('<details><summary>Disconnect &amp; erase data</summary><p>Remove all local accounts, rules, pending sign-ins and saved state. Spotify accounts and playlists remain. Also revoke access on Spotify.</p>'
-             + f("erase","Disconnect and erase",'<label>Type ERASE<input name="decision" required pattern="ERASE"></label>',"danger") + '</details>')
-    html += f("logout","Sign out of dashboard",kind="sub")
+                 '<p>Optional: prepare a 1-hour encrypted snapshot before switching.</p>'
+                 + f("snapshot", "Prepare temporary snapshot", kind="sub") + '</details>')
+    html += ('<details><summary>Disconnect &amp; erase data</summary><p>Remove all local/database connections, rules, snapshots, and state.</p>'
+             + f("erase", "Disconnect and erase", '<label>Type ERASE<input name="decision" required pattern="ERASE"></label>', "danger") + '</details>')
+    html += f("logout", "Sign out of dashboard", kind="sub")
     return page("Your library", html)
 
 
@@ -191,7 +273,7 @@ def build(client, origin, password, secret, directory, store=None):
                 if owner not in sessions:
                     return message("Dashboard session ended. Sign in again.")
                 ticket = secrets.token_urlsafe(32)
-                confirms[ticket] = (time.monotonic()+300, {"client":cid, "label":sp.describe(p), "id":p["id"], "token":api.refresh})
+                confirms[ticket] = (time.monotonic()+300, {"client":cid, "label":sp.describe(p), "id":p["id"], "avatar":sp.cover_url(p), "token":api.refresh})
                 response = go("/")
                 response.set_cookie("__Host-confirm",ticket,secure=True,httponly=True,samesite="lax",max_age=300)
                 return response
@@ -200,6 +282,8 @@ def build(client, origin, password, secret, directory, store=None):
             except Exception:
                 return message("Could not complete Spotify authorization. Check settings and try again.")
         if not session:
+            if path == "/status":
+                return Response(status_code=401, headers=HEADERS)
             if not get:
                 return message("Please sign in again.",401)
             return page("Welcome back",'<section><h2>Private dashboard</h2><p>Use your hosting password here. Enter your Spotify password only on Spotify.</p>'
@@ -207,11 +291,13 @@ def build(client, origin, password, secret, directory, store=None):
         csrf = session[1]
         ticket = request.cookies.get("__Host-confirm","")
         if get:
+            if path == "/status":
+                return JSONResponse({"busy": hub.busy, "status": hub.status, "progress": hub.progress, "last": hub.view["last"]}, headers=HEADERS)
             if path != "/":
                 return message("Page unavailable.",404)
             if ticket in confirms:
                 a = confirms[ticket][1]
-                return page("Confirm listener",f'<section><h2>{esc(a["label"])}</h2><p>App ending in {esc(a["client"][-6:])}. Store an encrypted login for this account. A different listener or app will be staged until you approve the transfer.</p>'
+                return page("Confirm listener",f'<section><div class="acct-top">{avatar_html(a.get("avatar",""), a["label"])}<div><h2>{esc(a["label"])}</h2><small>App ending in {esc(a["client"][-6:])}</small></div></div><p class="note">Store an encrypted login for this account. A different listener or app will be staged until you approve the transfer.</p>'
                             + form(csrf,"confirm","Use this account")+form(csrf,"discard","Cancel",kind="sub")+"</section>")
             return dashboard(hub,csrf)
         if not secrets.compare_digest(data.get("nonce","").encode(),csrf.encode()):

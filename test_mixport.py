@@ -213,6 +213,25 @@ class Tests(unittest.TestCase):
         self.assertNotIn("mixport.enc", col.docs)
         self.assertIn("cooldown.json", col.docs)
 
+    def test_covers_and_status_endpoint(self):
+        self.assertEqual(s.cover_url({"images": [{"url": "javascript:alert(1)"}]}), "")
+        self.assertEqual(s.cover_url({"images": [{"url": "https://i.scdn.co/image/abc"}]}), "https://i.scdn.co/image/abc")
+        self.old.playlists["mylist"]["images"] = [{"url": "https://mosaic.scdn.co/640/xyz"}]
+        self.h.perform("sync")
+        self.assertTrue(self.h.data["preview"]["playlists"])
+        self.assertEqual(self.h.data["preview"]["playlists"][0]["cover"], "https://mosaic.scdn.co/640/xyz")
+
+        base = "https://example.test"
+        website = app.build(self.client, base, self.passwd, self.key, self.root)
+        with TestClient(website, base_url=base, headers={"Origin": base}) as c:
+            self.assertEqual(c.get("/status").status_code, 401)
+            login = c.post("/login", data={"password": self.passwd})
+            self.assertEqual(login.status_code, 200)
+            st = c.get("/status")
+            self.assertEqual(st.status_code, 200)
+            self.assertIn("progress", st.json())
+            self.assertIn("https://*.scdn.co", st.headers["content-security-policy"])
+
 
 if __name__=="__main__":
     unittest.main()

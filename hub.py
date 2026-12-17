@@ -14,7 +14,7 @@ def stamp(epoch=None):
 def blank(client):
     return {"client": client, "active": None, "next": None, "auto": False, "rules": "",
             "prefix": "Mixport likes " + secrets.token_hex(12) + " / ", "genres": {},
-            "snapshot": None, "copies": {}, "merge": {}, "last": ""}
+            "snapshot": None, "copies": {}, "merge": {}, "preview": {}, "last": ""}
 
 
 class Hub:
@@ -33,17 +33,22 @@ class Hub:
         self.busy = False
         self.last_click = 0
         self.status = "Ready"
+        self.progress = {"pct": 0, "phase": "Idle", "done": 0, "total": 0}
         self.due = time.time() + 3600
         self.expire()
         self.publish()
+
+    def step(self, pct, phase, done=0, total=0):
+        self.progress = {"pct": max(0, min(100, int(pct))), "phase": phase, "done": done, "total": total}
 
     def publish(self):
         d = self.data
         view = {k:d[k] for k in ("client", "rules", "auto", "last")}
         view["incomplete"] = d.get("incomplete", False)
+        view["preview"] = d.get("preview") or {}
         for key in ("active", "next"):
             a = d[key]
-            view[key] = (a["label"], a["client"][-6:]) if a else None
+            view[key] = (a["label"], a["client"][-6:], a.get("avatar", "")) if a else None
         view["backup"] = stamp(d["snapshot"]["expires"]) if d["snapshot"] else ""
 
         view["rev"] = secrets.token_urlsafe(24)
@@ -99,6 +104,7 @@ class Hub:
                 return
             try:
                 self.expire()
+                self.step(5, "Starting…")
                 self.perform(job, arg)
             except (sp.SignInNeeded, sp.StopSync, sp.ApiError) as error:
                 self.data["auto"] = False
@@ -111,8 +117,9 @@ class Hub:
                     if job != "erase":
                         self.save()
                 except Exception:
-                    self.status = "Storage error. Check persistent disk permissions before continuing."
+                    self.status = "Storage error. Check persistent disk or database permissions before continuing."
                 self.due = time.time() + 3600
+                self.step(0, "Idle")
                 with self.lock:
                     self.busy = not self.jobs.empty()
                 arg = None
@@ -179,13 +186,14 @@ class Hub:
                 else:
                     self.status = "Reading the current library…"
                     api, current = self.open(active)
-                    snap = sp.scan(api, current, d["prefix"])
+                    snap = sp.scan(api, current, d["prefix"], progress=self.step)
                 skipped = snap["skipped"]
                 self.status = "Adding and verifying accessible library items…"
-                sp.deliver(target, profile, snap, active["id"], d["copies"], self.save)
+                sp.deliver(target, profile, snap, active["id"], d["copies"], self.save, progress=self.step)
                 if skipped:
                     d["incomplete"] = True
                     raise sp.StopSync(f"{skipped} unavailable or local items were skipped. Check both libraries. Use the separate acceptance button to finish.")
+            self.step(98, "Finalizing transfer…")
             self.promote(dest)
             return
         if job == "accept":
@@ -200,12 +208,14 @@ class Hub:
                 sp.parse_rules(arg)
                 d.update(rules=arg, auto=True)
             if d["auto"]:
-                count, lists = sp.sync_genres(api, profile, d, self.save)
+                count, lists = sp.sync_genres(api, profile, d, self.save, progress=self.step)
                 self.status = f"Checked {count} likes across {lists} populated playlists."
             else:
+                self.step(40, "Loading playlists and covers…")
+                d["preview"] = sp.preview_library(api, profile)
                 self.status = "Connection checked. Enable hourly playlists to mirror likes."
         elif job in ("snapshot", "merge"):
-            snap = sp.scan(api, profile, d["prefix"])
+            snap = sp.scan(api, profile, d["prefix"], progress=self.step)
             if job == "snapshot":
                 d["snapshot"] = {"expires": time.time()+3600, "content":snap}
                 self.status = (f"Temporary snapshot ready. {len(snap['saved'])} saved items and follows, "

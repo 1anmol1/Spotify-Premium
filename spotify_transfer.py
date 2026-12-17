@@ -220,6 +220,48 @@ def describe(profile):
     return f"{profile.get('display_name') or 'Spotify user'} ({profile['id']})"
 
 
+def cover_url(obj):
+    for img in (obj or {}).get("images") or []:
+        url = (img or {}).get("url") or ""
+        if url.startswith("https://"):
+            return url
+    return ""
+
+
+def preview_library(api, profile, limit=12):
+    """Fetch lightweight cover art and counts for dashboard display."""
+    playlists = []
+    res_p = api.call("GET", f"/me/playlists?limit={limit}") or {}
+    for p in res_p.get("items") or []:
+        if not p or not p.get("id"):
+            continue
+        owner_id = (p.get("owner") or {}).get("id", "")
+        meta = p.get("items") or p.get("tracks") or {}
+        playlists.append({
+            "id": p["id"],
+            "name": (p.get("name") or "Playlist")[:60],
+            "cover": cover_url(p),
+            "owned": owner_id == profile["id"],
+            "count": meta.get("total") if isinstance(meta, dict) else None,
+        })
+    tracks = []
+    res_t = api.call("GET", f"/me/tracks?limit={limit}") or {}
+    for row in res_t.get("items") or []:
+        song = (row or {}).get("track") or {}
+        uri = item_uri(song, ["track"])
+        if not uri:
+            continue
+        artists = [((a or {}).get("name") or "").strip() for a in (song.get("artists") or []) if (a or {}).get("name")]
+        tracks.append({
+            "uri": uri,
+            "name": (song.get("name") or "Track")[:60],
+            "artist": (artists[0] if artists else "Unknown artist")[:60],
+            "cover": cover_url(song.get("album")),
+        })
+    likes_total = res_t.get("total") if isinstance(res_t.get("total"), int) else len(tracks)
+    return {"playlists": playlists, "tracks": tracks, "likes_total": likes_total}
+
+
 def batches(items, size):
     for i in range(0, len(items), size):
         yield items[i:i + size]
@@ -238,12 +280,15 @@ def append_missing(existing, incoming):
 
 
 
-def scan(api, profile, prefix):
+def scan(api, profile, prefix, progress=None):
     """Use only the latest complete source read. Fail closed on incomplete pages."""
     saved = {}
     owned = []
     skipped = 0
-    for kind, endpoint in KINDS.items():
+    kinds = list(KINDS.items())
+    for idx, (kind, endpoint) in enumerate(kinds, 1):
+        if progress:
+            progress(5 + int(idx * 20 / len(kinds)), f"Reading saved {endpoint}…", idx, len(kinds))
         path = f"/me/{endpoint}?limit=50" + ("&type=artist" if kind == "artist" else "")
         for row in pages(api, path, "artists" if kind == "artist" else None):
             uri = item_uri((row or {}).get(kind, row), [kind])
@@ -251,7 +296,9 @@ def scan(api, profile, prefix):
                 saved[uri] = None
             else:
                 skipped += 1
-    for p in pages(api, "/me/playlists?limit=50"):
+    all_playlists = list(pages(api, "/me/playlists?limit=50"))
+    total_pl = max(len(all_playlists), 1)
+    for idx, p in enumerate(all_playlists, 1):
         if not p or not item_uri(p, ["playlist"]) or not (p.get("owner") or {}).get("id"):
             raise StopSync("A playlist could not be identified. Check the source account.")
         if p["owner"]["id"] != profile["id"]:
@@ -259,6 +306,8 @@ def scan(api, profile, prefix):
             continue
         if (p.get("description") or "").startswith(prefix):
             continue
+        if progress:
+            progress(25 + int(idx * 20 / total_pl), f"Reading playlist {idx}/{len(all_playlists)}…", idx, len(all_playlists))
         contents = []
         for row in playlist_rows(api, p["id"]):
             uri = item_uri(entry(row), ["track", "episode"])
@@ -274,8 +323,14 @@ def scan(api, profile, prefix):
     return {"saved": list(saved), "owned": owned, "skipped": skipped}
 
 
-def deliver(api, profile, snap, source, mapping, commit):
-    for group in batches(snap["saved"], 40):
+def deliver(api, profile, snap, source, mapping, commit, progress=None):
+    saved_batches = list(batches(snap["saved"], 40))
+    total_steps = max(len(saved_batches) + len(snap["owned"]), 1)
+    step = 0
+    for group in saved_batches:
+        step += 1
+        if progress:
+            progress(45 + int(step * 50 / total_steps), f"Syncing saves & follows ({step}/{total_steps})…", step, total_steps)
         def check():
             flags = api.call("GET", "/me/library/contains?" + urlencode({"uris": ",".join(group)}))
             if not isinstance(flags, list) or len(flags) != len(group):
@@ -288,6 +343,9 @@ def deliver(api, profile, snap, source, mapping, commit):
                 raise StopSync("Some saves could not be verified. Source retained.")
     destinations = [p for p in pages(api, "/me/playlists?limit=50") if p and p.get("owner")]
     for p in snap["owned"]:
+        step += 1
+        if progress:
+            progress(45 + int(step * 50 / total_steps), f"Copying playlist: {p['name'][:28]}…", step, total_steps)
         copy_playlist(api, p, profile, source, destinations, mapping, commit, additive=True)
 
 
@@ -344,22 +402,34 @@ def parse_rules(text):
     return mapping
 
 
-def sync_genres(api, profile, state, commit):
+def sync_genres(api, profile, state, commit, progress=None):
     """Match explicit user rules only. Never send Spotify data to a model."""
     prefix = state["prefix"]
     registry = state.setdefault("genres", {})
     rules = parse_rules(state["rules"])
     tracks = {}
     groups = {}
+    track_previews = []
+    if progress:
+        progress(15, "Reading Liked Songs…")
     for row in pages(api, "/me/tracks?limit=50"):
         song = (row or {}).get("track") or {}
         uri = item_uri(song, ["track"])
         if not uri:
             raise StopSync("An unavailable like prevented a complete read. Managed lists left alone.")
         labels = set()
-        for artist in song.get("artists") or []:
+        artists = song.get("artists") or []
+        for artist in artists:
             labels.update(rules.get((artist or {}).get("name", "").strip().casefold(), ()))
         tracks[uri] = labels
+        if len(track_previews) < 12:
+            first_artist = ((artists[0] if artists else {}) or {}).get("name", "")
+            track_previews.append({
+                "uri": uri,
+                "name": (song.get("name") or "Track")[:60],
+                "artist": (first_artist or "Unknown artist")[:60],
+                "cover": cover_url(song.get("album")),
+            })
     for uri, labels in tracks.items():
         for label in sorted(labels or {""}):
             groups.setdefault(label, []).append(uri)
@@ -372,8 +442,23 @@ def sync_genres(api, profile, state, commit):
             key = hashlib.sha256(json.dumps([label, i]).encode()).hexdigest()
             expected[key] = (title, chunk)
 
-    playlists = {p["id"]: p for p in pages(api, "/me/playlists?limit=50")
-                 if p and (p.get("owner") or {}).get("id") == profile["id"]}
+    if progress:
+        progress(45, "Checking managed playlists…")
+    all_playlists = [p for p in pages(api, "/me/playlists?limit=50") if p and p.get("id")]
+    state["preview"] = {
+        "playlists": [{
+            "id": p["id"],
+            "name": (p.get("name") or "Playlist")[:60],
+            "cover": cover_url(p),
+            "owned": (p.get("owner") or {}).get("id") == profile["id"],
+            "count": ((p.get("items") or p.get("tracks") or {}).get("total")
+                      if isinstance(p.get("items") or p.get("tracks"), dict) else None),
+        } for p in all_playlists[:12]],
+        "tracks": track_previews,
+        "likes_total": len(tracks),
+    }
+    playlists = {p["id"]: p for p in all_playlists
+                 if (p.get("owner") or {}).get("id") == profile["id"]}
     # Recover only a creation we recorded as pending before sending a POST.
     pending = state.setdefault("creating", {})
     for key in list(pending):
@@ -384,7 +469,10 @@ def sync_genres(api, profile, state, commit):
             registry[key] = {"id": matches[0]["id"]}
             del pending[key]
             commit()
-    for key in sorted(set(expected) | set(registry)):
+    keys = sorted(set(expected) | set(registry))
+    for idx, key in enumerate(keys, 1):
+        if progress:
+            progress(50 + int(idx * 48 / max(len(keys), 1)), f"Updating genre playlist {idx}/{max(len(keys), 1)}…", idx, len(keys))
         name, desired = expected.get(key, ("", []))
         marker = prefix + key
         record = registry.get(key, {})
