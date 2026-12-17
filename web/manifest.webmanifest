@@ -1,13 +1,14 @@
 {
   "id": "/",
-  "name": "Mixport · Personal library",
+  "name": "Mixport · Spotify Library Manager",
   "short_name": "Mixport",
-  "description": "Manage your personal music library and transfer between authorized accounts.",
+  "description": "Transfer Spotify libraries between authorized accounts, inspect playlists, and organize songs by genre.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#f4f6f1",
-  "theme_color": "#102f32",
+  "orientation": "any",
+  "background_color": "#121212",
+  "theme_color": "#121212",
   "icons": [
     {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
     {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},

@@ -250,6 +250,7 @@ def track_card(song, added_at=""):
         "cover": cover_url(album) or cover_url(song),
         "added_at": (added_at or "")[:10],
         "duration": format_duration(song.get("duration_ms")),
+        "duration_ms": int(song.get("duration_ms") or 0),
     }
 
 
@@ -575,6 +576,18 @@ def create_playlist_unique(api, profile, name):
             return p, False
     created = api.call("POST", "/me/playlists", {"name": clean, "description": "Created in Mixport", "public": False})
     return created, True
+
+
+def rename_playlist(api, profile, pid, new_name):
+    """Rename an owned playlist safely."""
+    clean = (new_name or "").strip()[:100]
+    if not clean:
+        raise StopSync("Enter a playlist name.")
+    target = api.call("GET", f"/playlists/{pid}?fields=id,name,owner(id)")
+    if (target.get("owner") or {}).get("id") != profile["id"]:
+        raise StopSync("You can only rename playlists you own.")
+    api.call("PUT", f"/playlists/{pid}", {"name": clean})
+    return clean
 
 
 def transfer_item(src_api, dst_api, dst_profile, kind, item_id, target_pid=None):

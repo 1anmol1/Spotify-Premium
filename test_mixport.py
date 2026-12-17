@@ -438,13 +438,22 @@ class Tests(unittest.TestCase):
         self.h.perform("insights", {"side": "active"})
         self.assertEqual(self.h.data["insights"]["top_artists"][0]["name"], "Example Band")
 
-        # UI pages check: inline playlist accordion, tooltips, no rules textarea on /genres, /discover page
+        # UI pages check: 3-pane Spotify workspace, song detail view, rename playlist, privacy policy
+        self.h.perform("rename_playlist", {"side": "active", "pid": "mylist", "name": "Gym Mix"})
+        self.assertEqual(self.old.playlists["mylist"]["name"], "Gym Mix")
+        self.assertIn("Gym Mix", self.h.status)
         base = "https://example.test"
         website = app.build(self.client, base, self.passwd, self.key, self.root)
         website.state.hub.data = self.h.data
         website.state.hub.publish()
         with TestClient(website, base_url=base, headers={"Origin": base}) as c:
             home = c.post("/login", data={"password": self.passwd})
+            self.assertIn("spotify-shell", home.text)
+            self.assertIn("center-stage", home.text)
+            self.assertIn("center-song-view", home.text)
+            self.assertIn("toggle-active", home.text)
+            self.assertIn("toggle-next", home.text)
+            self.assertIn("view-mode", home.text)
             self.assertIn("inline-songs", home.text)
             self.assertIn("folder-group", home.text)
             self.assertIn("data-tip=", home.text)
@@ -455,6 +464,10 @@ class Tests(unittest.TestCase):
             discover = c.get("/discover")
             self.assertEqual(discover.status_code, 200)
             self.assertIn("Similar Song Recommendations", discover.text)
+            privacy = c.get("/privacy")
+            self.assertEqual(privacy.status_code, 200)
+            self.assertIn("PBKDF2-HMAC-SHA256", privacy.text)
+            self.assertIn("Fernet", privacy.text)
 
 
 if __name__=="__main__":

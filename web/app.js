@@ -32,9 +32,19 @@ window.addEventListener("offline", network);
 window.addEventListener("pageshow", event => {
   if (event.persisted) window.location.replace("/");
 });
+
+// Preserve scroll position across form actions so the page doesn't jump to top
+const savedScroll = sessionStorage.getItem("mixport_scroll");
+if (savedScroll !== null) {
+  sessionStorage.removeItem("mixport_scroll");
+  window.scrollTo(0, parseInt(savedScroll, 10) || 0);
+}
 document.addEventListener("submit", event => {
   if (!navigator.onLine) event.preventDefault();
-  else if (event.submitter) event.submitter.disabled = true;
+  else {
+    sessionStorage.setItem("mixport_scroll", String(window.scrollY));
+    if (event.submitter) event.submitter.disabled = true;
+  }
 });
 
 function escHtml(s) {
@@ -68,10 +78,159 @@ if (document.querySelector("#busy")) {
       }
       if (!data.busy && !document.querySelector("input:focus,textarea:focus,select:focus")) {
         clearInterval(timer);
+        sessionStorage.setItem("mixport_scroll", String(window.scrollY));
         window.location.replace(window.location.pathname);
       }
     } catch (_) {}
   }, 900);
+}
+
+// Sidebar Minimize / Maximize (Left Your Library & Right Destination)
+const shell = document.querySelector("#spotify-shell");
+const btnLeft = document.querySelector("#toggle-active");
+const btnRight = document.querySelector("#toggle-next");
+if (shell && btnLeft) {
+  if (localStorage.getItem("mixport_left") === "1") shell.classList.add("is-collapsed-left");
+  btnLeft.addEventListener("click", () => {
+    const collapsed = shell.classList.toggle("is-collapsed-left");
+    localStorage.setItem("mixport_left", collapsed ? "1" : "0");
+  });
+}
+if (shell && btnRight) {
+  if (localStorage.getItem("mixport_right") === "1") shell.classList.add("is-collapsed-right");
+  const syncRightArrow = () => {
+    btnRight.textContent = shell.classList.contains("is-collapsed-right") ? "<|" : ">|";
+  };
+  syncRightArrow();
+  btnRight.addEventListener("click", () => {
+    const collapsed = shell.classList.toggle("is-collapsed-right");
+    localStorage.setItem("mixport_right", collapsed ? "1" : "0");
+    syncRightArrow();
+  });
+}
+
+// Center Stage: Playlist Detail & Individual Song Detail + List/Compact Switcher
+const centerStage = document.querySelector("#center-stage");
+const centerPlView = document.querySelector("#center-playlist-view");
+const centerSongView = document.querySelector("#center-song-view");
+const csTableHost = document.querySelector("#cs-table-host");
+let activeSongCtx = null;
+
+function applyViewMode(mode) {
+  if (!centerStage) return;
+  centerStage.classList.toggle("is-compact", mode === "compact");
+  document.querySelectorAll(".view-mode").forEach(b => {
+    const active = b.dataset.mode === mode;
+    b.classList.toggle("is-active", active);
+    b.classList.toggle("sub", !active);
+  });
+  localStorage.setItem("mixport_view_mode", mode);
+}
+applyViewMode(localStorage.getItem("mixport_view_mode") || "list");
+document.querySelectorAll(".view-mode").forEach(btn => {
+  btn.addEventListener("click", () => applyViewMode(btn.dataset.mode || "list"));
+});
+
+function openPlaylistInCenter(row) {
+  if (!centerStage || !csTableHost) return;
+  const group = row.closest(".pl-group");
+  const table = group ? group.querySelector(".inline-inner") : null;
+  if (!table) return;
+  document.querySelectorAll(".pl-row.is-selected").forEach(r => r.classList.remove("is-selected"));
+  row.classList.add("is-selected");
+  centerStage.classList.remove("is-song-open");
+  if (centerSongView) centerSongView.hidden = true;
+  if (centerPlView) centerPlView.hidden = false;
+
+  const title = row.dataset.title || "Playlist";
+  const owner = row.dataset.owner || "";
+  const count = row.dataset.count || "0";
+  const dur = row.dataset.dur || "";
+  const owned = row.dataset.owned === "1";
+  const pid = row.dataset.toggle || "";
+  const side = row.dataset.side || "active";
+  const cover = row.dataset.cover || "";
+
+  const csKind = document.querySelector("#cs-kind");
+  const csTitle = document.querySelector("#cs-title");
+  const csMeta = document.querySelector("#cs-meta");
+  const csCover = document.querySelector("#cs-cover");
+  const renameBtn = document.querySelector("#cs-rename-btn");
+  const renameBox = document.querySelector("#cs-rename-box");
+  if (csKind) csKind.textContent = pid === "__liked__" ? "Liked Songs" : (owned ? "Private Playlist" : "Playlist");
+  if (csTitle) csTitle.textContent = title;
+  if (csMeta) csMeta.textContent = `${owner} · ${count} songs` + (dur ? `, ${dur}` : "");
+  if (csCover) {
+    if (pid === "__liked__") csCover.innerHTML = '<span class="heart-tile big-cover" aria-hidden="true">♥</span>';
+    else if (cover) csCover.innerHTML = `<img src="${escHtml(cover)}" alt="">`;
+    else csCover.innerHTML = '<span class="pl-thumb fallback big-cover" aria-hidden="true">♪</span>';
+  }
+  if (renameBtn) {
+    renameBtn.hidden = !(owned && pid && pid !== "__liked__");
+    if (renameBox) renameBox.hidden = true;
+    const rSide = document.querySelector("#cs-rename-side");
+    const rPid = document.querySelector("#cs-rename-pid");
+    const rInp = document.querySelector("#cs-rename-input");
+    if (rSide) rSide.value = side;
+    if (rPid) rPid.value = pid;
+    if (rInp) rInp.value = title;
+  }
+  csTableHost.innerHTML = table.innerHTML;
+  bindInteractiveRows(csTableHost);
+}
+
+const renameBtn = document.querySelector("#cs-rename-btn");
+if (renameBtn) {
+  renameBtn.addEventListener("click", () => {
+    const box = document.querySelector("#cs-rename-box");
+    if (box) box.hidden = !box.hidden;
+  });
+}
+
+function openSongDetail(tr) {
+  if (!centerStage || !centerSongView) return;
+  activeSongCtx = {
+    side: tr.dataset.side || "active",
+    id: tr.dataset.id || "",
+    name: tr.dataset.name || "Song",
+    artists: tr.dataset.artists || tr.dataset.artist || "",
+    album: tr.dataset.album || "",
+    dur: tr.dataset.dur || "",
+    cover: tr.dataset.cover || "",
+    dup: tr.dataset.dup === "1",
+    owned: tr.dataset.owned === "1",
+    listId: tr.dataset.listId || "",
+  };
+  centerStage.classList.add("is-song-open");
+  if (centerPlView) centerPlView.hidden = true;
+  centerSongView.hidden = false;
+
+  const sdCover = document.querySelector("#sd-cover");
+  const sdTitle = document.querySelector("#sd-title");
+  const sdMeta = document.querySelector("#sd-meta");
+  const sdArtists = document.querySelector("#sd-artist-list");
+  const sdDedupe = document.querySelector("#sd-dedupe");
+  if (sdCover) {
+    sdCover.innerHTML = activeSongCtx.cover
+      ? `<img src="${escHtml(activeSongCtx.cover)}" alt="">`
+      : '<span class="tcover fallback big-cover" aria-hidden="true">♪</span>';
+  }
+  if (sdTitle) sdTitle.textContent = activeSongCtx.name;
+  if (sdMeta) sdMeta.textContent = [activeSongCtx.artists, activeSongCtx.album, activeSongCtx.dur].filter(Boolean).join(" · ");
+  if (sdArtists) {
+    sdArtists.innerHTML = activeSongCtx.artists.split(",").map(a => a.trim()).filter(Boolean)
+      .map(a => `<div class="artist-pill"><span class="tcover fallback">♪</span><span>${escHtml(a)}</span></div>`).join("");
+  }
+  if (sdDedupe) sdDedupe.hidden = !(activeSongCtx.dup && activeSongCtx.owned);
+}
+
+const backPlBtn = document.querySelector("#cs-back-pl");
+if (backPlBtn) {
+  backPlBtn.addEventListener("click", () => {
+    if (centerStage) centerStage.classList.remove("is-song-open");
+    if (centerSongView) centerSongView.hidden = true;
+    if (centerPlView) centerPlView.hidden = false;
+  });
 }
 
 // Toggle + Create playlist box
@@ -86,10 +245,14 @@ document.querySelectorAll(".toggle-create").forEach(btn => {
   });
 });
 
-// Expand / minimize songs inline directly below each playlist
+// Expand / minimize songs inline + select playlist into Center Stage
 document.querySelectorAll(".pl-row[data-toggle]").forEach(row => {
   row.addEventListener("click", event => {
     if (event.target.closest(".mini-move")) return;
+    if (row.dataset.openCenter === "1" && window.innerWidth >= 1080) {
+      openPlaylistInCenter(row);
+      return;
+    }
     const group = row.closest(".pl-group");
     if (!group) return;
     const open = group.classList.toggle("is-open");
@@ -98,6 +261,7 @@ document.querySelectorAll(".pl-row[data-toggle]").forEach(row => {
       chev.textContent = open ? "▾" : "▸";
       chev.setAttribute("aria-expanded", open ? "true" : "false");
     }
+    if (row.dataset.openCenter === "1") openPlaylistInCenter(row);
   });
 });
 
@@ -109,7 +273,7 @@ document.querySelectorAll("details.acc-panel").forEach(det => {
   });
 });
 
-// Client-side search per canvas (expands matching playlists automatically)
+// Client-side search per canvas
 document.querySelectorAll(".canvas-search").forEach(input => {
   input.addEventListener("input", () => {
     const q = input.value.trim().toLowerCase();
@@ -143,8 +307,9 @@ document.querySelectorAll(".canvas-search").forEach(input => {
   });
 });
 
-// Bidirectional Drag & Drop + 1-tap Move between Old <-> New canvases
+// Bidirectional Drag & Drop + Song Detail + Dedupe actions
 const moveForm = document.querySelector("#move-form");
+const dedupeForm = document.querySelector("#dedupe-form");
 function submitMove(srcSide, kind, id, targetPid) {
   if (!moveForm || !navigator.onLine || !kind || !id) return;
   const direction = srcSide === "next" ? "reverse" : "forward";
@@ -152,24 +317,81 @@ function submitMove(srcSide, kind, id, targetPid) {
   moveForm.querySelector('[name="kind"]').value = kind;
   moveForm.querySelector('[name="id"]').value = id;
   moveForm.querySelector('[name="target"]').value = targetPid || "__liked__";
-  const bridge = document.querySelector(".bridge");
-  if (bridge) bridge.className = "bridge is-flowing";
+  sessionStorage.setItem("mixport_scroll", String(window.scrollY));
   moveForm.requestSubmit ? moveForm.requestSubmit() : moveForm.submit();
 }
 
 let dragData = null;
-document.querySelectorAll('[draggable="true"][data-kind]').forEach(el => {
-  el.addEventListener("dragstart", event => {
-    dragData = { side: el.dataset.side, kind: el.dataset.kind, id: el.dataset.id };
-    el.classList.add("is-dragging");
-    event.dataTransfer.setData("text/plain", JSON.stringify(dragData));
+function bindInteractiveRows(root) {
+  root.querySelectorAll('[draggable="true"][data-kind]').forEach(el => {
+    el.addEventListener("dragstart", event => {
+      dragData = { side: el.dataset.side, kind: el.dataset.kind, id: el.dataset.id };
+      el.classList.add("is-dragging");
+      event.dataTransfer.setData("text/plain", JSON.stringify(dragData));
+    });
+    el.addEventListener("dragend", () => {
+      el.classList.remove("is-dragging");
+      dragData = null;
+      document.querySelectorAll(".is-over").forEach(x => x.classList.remove("is-over"));
+    });
   });
-  el.addEventListener("dragend", () => {
-    el.classList.remove("is-dragging");
-    dragData = null;
-    document.querySelectorAll(".is-over").forEach(x => x.classList.remove("is-over"));
+  root.querySelectorAll("tr.track-row").forEach(tr => {
+    tr.addEventListener("click", event => {
+      if (event.target.closest("button")) return;
+      openSongDetail(tr);
+    });
   });
-});
+  root.querySelectorAll(".mini-move").forEach(btn => {
+    btn.addEventListener("click", event => {
+      event.stopPropagation();
+      const srcSide = btn.dataset.moveSide;
+      const dstSide = srcSide === "active" ? "next" : "active";
+      const dstCanvas = document.querySelector(`[data-canvas="${dstSide}"]`);
+      const openGroup = dstCanvas ? dstCanvas.querySelector(".pl-group.is-open .pl-row") : null;
+      const targetPid = btn.dataset.moveKind === "track"
+        ? ((openGroup && openGroup.dataset.dropTarget) || "__liked__")
+        : "";
+      submitMove(srcSide, btn.dataset.moveKind, btn.dataset.moveId, targetPid);
+    });
+  });
+  root.querySelectorAll(".mini-dedupe").forEach(btn => {
+    btn.addEventListener("click", event => {
+      event.stopPropagation();
+      if (!dedupeForm || !navigator.onLine) return;
+      dedupeForm.querySelector('[name="side"]').value = btn.dataset.dedupeSide || "active";
+      dedupeForm.querySelector('[name="pid"]').value = btn.dataset.dedupePid || "";
+      dedupeForm.querySelector('[name="uri"]').value = btn.dataset.dedupeUri || "";
+      sessionStorage.setItem("mixport_scroll", String(window.scrollY));
+      dedupeForm.requestSubmit ? dedupeForm.requestSubmit() : dedupeForm.submit();
+    });
+  });
+}
+bindInteractiveRows(document);
+
+const sdMoveLiked = document.querySelector("#sd-move-liked");
+if (sdMoveLiked) {
+  sdMoveLiked.addEventListener("click", () => {
+    if (activeSongCtx) submitMove(activeSongCtx.side, "track", activeSongCtx.id, "__liked__");
+  });
+}
+const sdAddPl = document.querySelector("#sd-add-pl");
+if (sdAddPl) {
+  sdAddPl.addEventListener("click", () => {
+    const sel = document.querySelector("#sd-pl-select");
+    if (activeSongCtx && sel) submitMove(activeSongCtx.side, "track", activeSongCtx.id, sel.value || "__liked__");
+  });
+}
+const sdDedupe = document.querySelector("#sd-dedupe");
+if (sdDedupe) {
+  sdDedupe.addEventListener("click", () => {
+    if (!activeSongCtx || !dedupeForm || !navigator.onLine) return;
+    dedupeForm.querySelector('[name="side"]').value = activeSongCtx.side;
+    dedupeForm.querySelector('[name="pid"]').value = activeSongCtx.listId;
+    dedupeForm.querySelector('[name="uri"]').value = activeSongCtx.id;
+    sessionStorage.setItem("mixport_scroll", String(window.scrollY));
+    dedupeForm.requestSubmit ? dedupeForm.requestSubmit() : dedupeForm.submit();
+  });
+}
 
 document.querySelectorAll("[data-drop-side]").forEach(zone => {
   zone.addEventListener("dragover", event => {
@@ -186,31 +408,5 @@ document.querySelectorAll("[data-drop-side]").forEach(zone => {
     zone.classList.remove("is-over");
     const targetPid = dragData.kind === "track" ? (zone.dataset.dropTarget || "__liked__") : "";
     submitMove(dragData.side, dragData.kind, dragData.id, targetPid);
-  });
-});
-
-document.querySelectorAll(".mini-move").forEach(btn => {
-  btn.addEventListener("click", event => {
-    event.stopPropagation();
-    const srcSide = btn.dataset.moveSide;
-    const dstSide = srcSide === "active" ? "next" : "active";
-    const dstCanvas = document.querySelector(`[data-canvas="${dstSide}"]`);
-    const openGroup = dstCanvas ? dstCanvas.querySelector(".pl-group.is-open .pl-row") : null;
-    const targetPid = btn.dataset.moveKind === "track"
-      ? ((openGroup && openGroup.dataset.dropTarget) || "__liked__")
-      : "";
-    submitMove(srcSide, btn.dataset.moveKind, btn.dataset.moveId, targetPid);
-  });
-});
-
-const dedupeForm = document.querySelector("#dedupe-form");
-document.querySelectorAll(".mini-dedupe").forEach(btn => {
-  btn.addEventListener("click", event => {
-    event.stopPropagation();
-    if (!dedupeForm || !navigator.onLine) return;
-    dedupeForm.querySelector('[name="side"]').value = btn.dataset.dedupeSide || "active";
-    dedupeForm.querySelector('[name="pid"]').value = btn.dataset.dedupePid || "";
-    dedupeForm.querySelector('[name="uri"]').value = btn.dataset.dedupeUri || "";
-    dedupeForm.requestSubmit ? dedupeForm.requestSubmit() : dedupeForm.submit();
   });
 });
