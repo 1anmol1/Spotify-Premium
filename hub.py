@@ -430,7 +430,7 @@ class Hub:
                 d["active"] = clean_arg
                 if changed:
                     d["preview"], d["copies"], d["snapshot"] = {}, {}, None
-                    self.status = f"Switched Old account to {clean_arg['label']}. Press ↻ Sync to refresh library."
+                    self.status = f"Switched Account 1 to {clean_arg['label']}. Press ↻ Sync to refresh library."
                 else:
                     self.status = "Connected. You can now prepare a transfer or enable liked-song checks."
             elif mode == "replace_next" or not dest or (dest["id"], dest["client"]) == (clean_arg["id"], clean_arg["client"]):
@@ -448,7 +448,7 @@ class Hub:
                     d["copies"], d["snapshot"] = {}, None
                 d["incomplete"] = False
                 d["next"] = clean_arg
-                self.status = (f"Switched New account to {clean_arg['label']}. Press ↻ Sync to refresh library."
+                self.status = (f"Switched Account 2 to {clean_arg['label']}. Press ↻ Sync to refresh library."
                                if mode == "replace_next" and not same_dest else
                                "Review both listeners before transferring. No library changes yet.")
             else:
@@ -690,9 +690,52 @@ class Hub:
             self.status = res["message"]
             d["last"] = stamp()
             return
+        if job == "drop_folder":
+            src_side = (arg or {}).get("src_side", "active")
+            dst_side = (arg or {}).get("dst_side", "next")
+            src_id = (arg or {}).get("src_id", "")
+            folder_name = (arg or {}).get("folder_name", "").strip()
+            mode = (arg or {}).get("mode", "folder")
+            src_acct = dest if (src_side == "next" and dest) else active
+            dst_acct = dest if (dst_side == "next" and dest) else active
+            if not src_acct or not dst_acct or not src_id:
+                raise sp.StopSync("Select a valid playlist and account.")
+            self.step(20, "Connecting accounts…")
+            src_api, _ = self.open(src_acct)
+            dst_api, dst_prof = (self.open(dst_acct) if dst_acct is not src_acct else (src_api, self.open(dst_acct)[1]))
+            if mode == "folder":
+                res = sp.create_folder_playlist_copy(src_api, dst_api, dst_prof, src_id, folder_name, progress=self.step)
+                if folder_name.casefold() == "generes":
+                    (dest if dst_acct is dest else d)["allow_generes"] = True
+            else:
+                res = sp.transfer_item(src_api, dst_api, dst_prof, "playlist", src_id, progress=self.step)
+            self.step(90, "Refreshing library…")
+            prev = sp.preview_library(dst_api, dst_prof)
+            if dst_acct is dest:
+                dest["preview"] = prev
+            else:
+                d["preview"] = prev
+            self.status = res["message"]
+            d["last"] = stamp()
+            return
         if job in ("transfer", "recover"):
             if not dest:
-                raise sp.StopSync("Connect a destination first.")
+                raise sp.StopSync("Connect Account 2 first.")
+            direction = (arg.get("direction") if isinstance(arg, dict) else arg) or "forward"
+            if job == "transfer" and direction == "reverse":
+                self.status = "Reading Account 2 library…"
+                src_api, src_prof = self.open(dest)
+                dst_api, dst_prof = self.open(active)
+                if dest["id"] != active["id"]:
+                    snap = sp.scan(src_api, src_prof, dest.get("prefix") or d["prefix"], progress=self.step)
+                    self.status = "Transferring Account 2 → Account 1…"
+                    sp.deliver(dst_api, dst_prof, snap, dest["id"], d.setdefault("rev_copies", {}), self.save, progress=self.step)
+                self.step(92, "Refreshing Account 1 & Account 2…")
+                d["preview"] = sp.preview_library(dst_api, dst_prof)
+                dest["preview"] = sp.preview_library(src_api, src_prof)
+                self.status = "Transferred library from Account 2 → Account 1 without duplicates."
+                d["last"] = stamp()
+                return
             d["incomplete"] = False
             skipped = 0
             target, profile = self.open(dest)
@@ -702,7 +745,7 @@ class Hub:
                         raise sp.StopSync("Temporary snapshot expired. Use a fresh transfer.")
                     snap = d["snapshot"]["content"]
                 else:
-                    self.status = "Reading the current library…"
+                    self.status = "Reading Account 1 library…"
                     api, current = self.open(active)
                     snap = sp.scan(api, current, d["prefix"], progress=self.step)
                 skipped = snap["skipped"]
@@ -735,7 +778,7 @@ class Hub:
             dst_api, _ = (self.open(dst_acct) if dst_acct is not active else (src_api, None))
             recs = sp.recommend_similar(src_api, dst_api, d, progress=self.step)
             d["recommendations"] = recs
-            self.status = f"Found {len(recs)} similar songs not yet saved on {'New account' if dest else 'your account'}."
+            self.status = f"Found {len(recs)} similar songs not yet saved on {'Account 2' if dest else 'Account 1'}."
             d["last"] = stamp()
             return
         if job == "add_rec":
@@ -813,10 +856,10 @@ class Hub:
                 if not dest.get("allow_generes"):
                     raise sp.StopSync('Allow creating the "Generes" folder group before categorizing songs.')
                 count, lists = sp.sync_genres(t_api, t_profile, dest, self.save, progress=self.step, live=self.push_live)
-                self.status = f"New account: categorized {count} songs across {lists} genre playlists."
+                self.status = f"Account 2: categorized {count} songs across {lists} genre playlists."
             elif dest.get("auto"):
                 count, lists = sp.sync_genres(t_api, t_profile, dest, self.save, progress=self.step, live=self.push_live)
-                self.status = f"New account: categorized {count} songs across {lists} genre playlists."
+                self.status = f"Account 2: categorized {count} songs across {lists} genre playlists."
             else:
                 self.step(50, "Loading destination covers…")
                 dest["preview"] = sp.preview_library(t_api, t_profile)
@@ -910,7 +953,7 @@ class Hub:
                     notes.append(f"Deduped {res['removed']} copy(s)")
                 elif kind == "move_missing":
                     if not dest:
-                        raise sp.StopSync("Connect New account before moving missing items.")
+                        raise sp.StopSync("Connect Account 2 before moving missing items.")
                     src_api, _ = self.open(active)
                     dst_api, dst_prof = self.open(dest)
                     moved_n = 0
@@ -985,7 +1028,7 @@ class Hub:
                        "detail": f"Client ID …{d.get('client','')[-6:]} · Origin {origin} · Callback {sp.REDIRECT}"})
 
         # 3. Live Spotify API Account Health (Old + New)
-        for label, acct in (("Old Account API", d.get("active")), ("New Account API", d.get("next"))):
+        for label, acct in (("Account 1 API", d.get("active")), ("Account 2 API", d.get("next"))):
             if not acct:
                 checks.append({"name": label, "status": "warn", "detail": "Not connected"})
                 continue

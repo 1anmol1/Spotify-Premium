@@ -238,7 +238,7 @@ class Tests(unittest.TestCase):
                 for _ in range(50):
                     if website.state.hub.view["active"]: break
                     time.sleep(.02)
-                self.assertIn("Old account",c.get("/").text)
+                self.assertIn("Account 1",c.get("/").text)
                 self.assertIn("source",c.get("/").text)
                 self.assertEqual(c.post("/sync",data={"nonce":nonce,"revision":"stale"}).status_code,409)
                 self.assertNotIn("Your library",c.post("/logout",data={"nonce":nonce}).text)
@@ -618,10 +618,16 @@ class Tests(unittest.TestCase):
         self.assertTrue(any(s["kind"] == "create_generes" for s in self.h.data["audit"]))
 
         with TestClient(website, base_url=base, headers={"Origin": base}) as admin_c:
+            login_pg = admin_c.get("/")
+            self.assertIn("/icon-192.png", login_pg.text)
             home = admin_c.post("/login", data={"password": self.passwd})
             self.assertIn("generes-ask", home.text)
             self.assertIn("Create Generes folder?", home.text)
-            self.assertIn("Grant permission", home.text)
+            self.assertIn("audit-visual", home.text)
+            self.assertIn("audit-select-all", home.text)
+            self.assertNotIn("I grant permission to apply this change", home.text)
+            self.assertIn("canvas-dropzone", home.text)
+            self.assertIn("folder-drop-modal", home.text)
 
             # Without checking confirm_all or individual perms -> StopSync error recorded cleanly
             with self.assertRaises(s.StopSync):
@@ -637,7 +643,7 @@ class Tests(unittest.TestCase):
             hc = admin_c.post("/admin/health_check", data={"nonce": nonce})
             self.assertEqual(hc.status_code, 200)
             self.assertIn("admin-health-panel", hc.text)
-            self.assertIn("Old Account API", hc.text)
+            self.assertIn("Account 1 API", hc.text)
             self.assertIn("Premium", hc.text)
 
             website.state.hub.record_error("spotify", "Simulated 403 warning")
@@ -822,6 +828,25 @@ class Tests(unittest.TestCase):
                     if not c.get("/status").json()["busy"]:
                         break
                     time.sleep(0.03)
+
+            # Reverse full-library transfer (Account 2 -> Account 1) & folder-drop endpoint
+            refreshed = c.get("/").text
+            self.assertIn("Transfer Account 1 → Account 2", refreshed)
+            self.assertIn("Reverse (Account 2 → Account 1)", refreshed)
+            self.new.items.add(track("rev1"))
+            self.h.perform("transfer", {"direction": "reverse"})
+            self.assertIn(track("rev1"), self.old.items)
+
+            df = c.post("/drop_folder", headers={"X-Mixport-Async": "1"}, data={
+                "nonce": nonce, "src_side": "active", "dst_side": "next",
+                "src_id": "mylist", "folder_name": "Workout", "mode": "folder",
+            }).json()
+            self.assertTrue(df["ok"])
+            for _ in range(100):
+                if not c.get("/status").json()["busy"]:
+                    break
+                time.sleep(0.03)
+            self.assertTrue(any(p["name"] == "Workout · mylist" for p in self.new.playlists.values()))
 
 
 if __name__=="__main__":

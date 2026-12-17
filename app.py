@@ -181,8 +181,8 @@ def _canvas_transfer_sets(v):
 
 
 def render_canvas(side, acct, preview, csrf, rev, has_other, allow_g=False, transferred_ids=None, transferred_names=None):
-    role = "Current" if side == "active" else "Destination"
-    badge = "Old account" if side == "active" else "New account"
+    role = "Account 1" if side == "active" else "Account 2"
+    badge = "Account 1" if side == "active" else "Account 2"
     arrow = "→" if side == "active" else "←"
     lib_svg = (
         '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">'
@@ -206,9 +206,9 @@ def render_canvas(side, acct, preview, csrf, rev, has_other, allow_g=False, tran
         return form(csrf, action, label, '<input type="hidden" name="revision" value="' + rev + '">' + extra, kind, attrs)
 
     if not acct:
-        step = "Step 1 · Old" if side == "active" else "Step 2 · New"
-        title = "Connect old Spotify" if side == "active" else "Connect new Spotify"
-        desc = "Start with the account holding your library." if side == "active" else "Authorize your destination Spotify account to view both libraries side by side."
+        step = "Step 1 · Account 1" if side == "active" else "Step 2 · Account 2"
+        title = "Connect Account 1" if side == "active" else "Connect Account 2"
+        desc = "Connect your first Spotify account." if side == "active" else "Connect your second Spotify account to view both libraries side by side."
         return (f'<div class="canvas acct-empty pane-{side}" data-canvas="{side}">'
                 f'<div class="pane-bar">{collapse_btn}<span class="role-tag">{step}</span></div>'
                 f'<div class="pane-body"><h3>{title}</h3><p class="note">{desc}</p>'
@@ -271,22 +271,29 @@ def render_canvas(side, acct, preview, csrf, rev, has_other, allow_g=False, tran
         )
         dup_cnt = int(p.get("dup_count") or 0)
         diff_names = p.get("diff_user_names") or []
-        dup_note = f" · ⚠ {dup_cnt} dup" + (" (diff users)" if diff_names else "") if dup_cnt else ""
-        sub_label = (f"Genre · {pcount} songs" if is_genre_pl else f"Playlist · {powner} · {pcount} songs") + dup_note
+        prob_badges = []
+        if dup_cnt:
+            prob_badges.append(f'<span class="pl-prob-pill is-dup" data-tip="{dup_cnt} exact duplicate song(s) found">⚠ {dup_cnt} dup</span>')
+        if diff_names:
+            prob_badges.append(f'<span class="pl-prob-pill is-diff" data-tip="Exact duplicate added by: {esc(", ".join(diff_names))}">⚠ Diff users</span>')
+        if p.get("owned") and pcount == 0:
+            prob_badges.append('<span class="pl-prob-pill is-empty" data-tip="Empty playlist">Empty</span>')
+        prob_html = "".join(prob_badges)
+        sub_label = f"Genre · {pcount} songs" if is_genre_pl else f"Playlist · {powner} · {pcount} songs"
         xfer_badge = '<span class="xfer-done-pill" data-tip="Already exists on opposite account">Already transferred</span>' if is_transferred else ""
         move_tip = "Already transferred — click to check & sync missing songs" if is_transferred else "Transfer playlist to opposite account"
         move_btn = (f'<button type="button" class="mini-move" data-move-kind="playlist" data-move-id="{pid}" '
                     f'data-move-side="{side}" data-transferred="{"1" if is_transferred else "0"}" data-tip="{move_tip}">{arrow}</button>' if has_other else "")
-        drop_attr = f' data-drop-side="{side}" data-drop-target="{pid}"' if p.get("owned") else ""
+        drop_attr = f' data-drop-side="{side}" data-drop-target="{pid}"'
         tracks_html = render_table(p.get("tracks") or [], pid, side, has_other, owned_pl=bool(p.get("owned")))
         item_html = (
-            f'<div class="pl-group{" is-genre-item" if is_genre_pl else ""}{" is-transferred" if is_transferred else ""}" data-group="{pid}" data-side="{side}" data-transferred="{"1" if is_transferred else "0"}">'
+            f'<div class="pl-group{" is-genre-item" if is_genre_pl else ""}{" is-transferred" if is_transferred else ""}{" has-problem" if prob_badges else ""}" data-group="{pid}" data-side="{side}" data-transferred="{"1" if is_transferred else "0"}">'
             f'<div class="pl-row drop-slot" draggable="true" data-kind="playlist" data-id="{pid}" data-uri="{esc(p.get("uri", ""))}" data-side="{side}" '
             f'data-toggle="{pid}" data-open-center="1" data-title="{pname}" data-owner="{powner}" data-count="{pcount}" data-dur="{esc(pdur)}" data-owned="{"1" if p.get("owned") else "0"}" data-cover="{pcover}" data-dup-count="{dup_cnt}" data-diff-users="{esc(", ".join(diff_names))}" data-transferred="{"1" if is_transferred else "0"}" '
             f'{drop_attr} data-search="{esc(raw_name.lower())}" data-tip="{display_name} · {pcount} songs{" · Already transferred" if is_transferred else ""}">'
             f'<button type="button" class="chev" data-tip="Expand or minimize songs" aria-expanded="false">▸</button>'
             f'{cover_html(p.get("cover"), "pl-thumb")}'
-            f'<div class="pl-meta"><strong>{display_name} {xfer_badge}</strong><small>{sub_label}</small></div>'
+            f'<div class="pl-meta"><strong>{display_name} {xfer_badge}</strong><small>{sub_label}</small>{f"<div class=\"pl-prob-row\">{prob_html}</div>" if prob_html else ""}</div>'
             f'{move_btn}</div>'
             f'<div class="inline-songs"><div class="inline-inner">{tracks_html}</div></div></div>'
         )
@@ -335,8 +342,13 @@ def render_canvas(side, acct, preview, csrf, rev, has_other, allow_g=False, tran
             + '</div>'
         )
 
+    drop_space = (
+        f'<div class="canvas-dropzone drop-slot" data-drop-side="{side}" data-drop-target="__new_playlist__" '
+        f'data-tip="Drop playlists or songs here to transfer to {badge}">'
+        f'<span class="dz-ico">＋</span><span>Drop playlist or songs here ({badge})</span></div>'
+    )
     return (f'<div class="canvas drop-canvas pane-{side}" data-canvas="{side}" data-drop-side="{side}" data-drop-target="__liked__">'
-            f'{head}<div class="pane-body">{create_box}{lib_head}<div class="pl-list">{liked_group}{folder_html}{"".join(pl_groups)}</div></div></div>')
+            f'{head}<div class="pane-body">{create_box}{lib_head}<div class="pl-list">{liked_group}{folder_html}{"".join(pl_groups)}</div>{drop_space}</div></div>')
 
 
 def render_center_stage(v, csrf, has_both):
@@ -345,7 +357,7 @@ def render_center_stage(v, csrf, has_both):
         return ('<div id="center-stage" class="canvas center-stage is-empty">'
                 f'<div class="center-hero"><span class="heart-tile big-cover" aria-hidden="true">{HEART_SVG}</span>'
                 '<div><span class="role-tag">Spotify Library Workspace</span><h2>Connect your Spotify account</h2>'
-                '<p class="note">Sign in with your Old Spotify account on the left to inspect playlists, browse songs, and transfer to your New account.</p></div></div></div>')
+                '<p class="note">Sign in with Account 1 on the left to inspect playlists, browse songs, and transfer with Account 2.</p></div></div></div>')
     preview = v.get("preview") or {}
     liked = preview.get("liked") or preview.get("tracks") or []
     likes_total = preview.get("likes_total") if preview.get("likes_total") is not None else len(liked)
@@ -358,7 +370,7 @@ def render_center_stage(v, csrf, has_both):
             f'<div id="center-playlist-view">'
             f'<div class="center-hero">'
             f'<div id="cs-cover" class="cs-cover"><span class="heart-tile big-cover" aria-hidden="true">{HEART_SVG}</span></div>'
-            f'<div class="cs-head-info"><span id="cs-kind" class="role-tag">Old account · Liked Songs</span>'
+            f'<div class="cs-head-info"><span id="cs-kind" class="role-tag">Account 1 · Liked Songs</span>'
             f'<h2 id="cs-title">Liked Songs</h2>'
             f'<p id="cs-meta" class="note">{esc(meta)}</p></div></div>'
             f'<div class="cs-toolbar">'
@@ -408,7 +420,7 @@ def render_player_bar(v, csrf):
         return ""
     acct_switch = (
         '<select id="pl-account" class="pl-acct-sel" aria-label="Playback account" data-tip="Choose which connected Spotify account to control">'
-        '<option value="active">Old account</option><option value="next">New account</option></select>'
+        '<option value="active">Account 1</option><option value="next">Account 2</option></select>'
         if v.get("next") else '<input type="hidden" id="pl-account" value="active">'
     )
     return (
@@ -476,9 +488,9 @@ def dashboard_library(hub, nav):
     active, dest = v["active"], v["next"]
     has_both = bool(active and dest)
     active_ids, opp_active, next_ids, opp_next = _canvas_transfer_sets(v)
-    html = '<section class="stage"><div class="stage-head"><h2>Your Library · Old ↔ New</h2>'
+    html = '<section class="stage"><div class="stage-head"><h2>Your Library · Account 1 ↔ Account 2</h2>'
     if has_both:
-        html += '<small>Select a playlist or song to open it in the center view, or drag songs and playlists between Old and New accounts. Actions queue automatically in the background.</small>'
+        html += '<small>Select a playlist or song to view it, or drag playlists and songs between Account 1 and Account 2.</small>'
     html += '</div><div id="spotify-shell" class="spotify-shell">'
     html += render_canvas("active", active, v.get("preview") or {}, csrf, v["rev"], has_both, allow_g=bool(v.get("allow_generes")), transferred_ids=active_ids, transferred_names=opp_active)
     html += render_center_stage(v, csrf, has_both)
@@ -496,16 +508,34 @@ def dashboard_library(hub, nav):
                  '<input type="hidden" name="src_list" value="">'
                  '<input type="hidden" name="target" value=""></form>')
     if has_both:
-        html += '<div class="transfer-bar">' + f("transfer", "Transfer entire library (Old → New)", attrs='id="transfer-form"')
+        html += (
+            '<div class="transfer-bar">'
+            + f("transfer", "Transfer Account 1 → Account 2", '<input type="hidden" name="direction" value="forward">', attrs='id="transfer-form"')
+            + f("transfer", "⇄ Reverse (Account 2 → Account 1)", '<input type="hidden" name="direction" value="reverse">', kind="sub", attrs='id="reverse-transfer-form" data-tip="Copy playlists and songs from Account 2 into Account 1 without duplicates"')
+        )
         if v["backup"] and nav["role"] == "admin":
             html += f("recover", f"Use temporary snapshot (expires {v['backup']})", kind="sub")
         if v.get("incomplete") and nav["role"] == "admin":
             html += f("accept", "Finish without skipped items", '<label>Type ACCEPT to confirm<input name="decision" required pattern="ACCEPT"></label>', "danger")
-        html += f("cancel", "Cancel destination", kind="sub") + '</div>'
+        html += f("cancel", "Cancel Account 2", kind="sub") + '</div>'
     elif active:
-        html += f("authorize", "Connect new account (side-by-side)", kind="")
+        html += f("authorize", "Connect Account 2 (side-by-side)", kind="")
     if has_both:
         html += f("authorize", "Reconnect an account", kind="sub")
+    if active:
+        html += (
+            '<div id="folder-drop-modal" class="folder-modal" hidden>'
+            '<div class="folder-modal-card" role="dialog" aria-modal="true" aria-labelledby="fdm-title">'
+            '<div class="fdm-head"><span class="audit-sev sev-genre">FOLDER</span><strong id="fdm-title">Create folder for dropped playlist?</strong></div>'
+            '<div id="fdm-visual" class="fdm-visual"></div>'
+            '<label class="fdm-lbl">Folder name<input id="fdm-name" maxlength="40" placeholder="e.g. Workout, Chill, Generes"></label>'
+            '<div class="fdm-ai-row"><button type="button" id="fdm-ai-btn" class="pill-btn sub">✨ Use AI suggestion</button><span id="fdm-ai-hint" class="note"></span></div>'
+            '<div class="fdm-actions">'
+            '<button type="button" id="fdm-create-btn" class="button">Create Folder &amp; Copy</button>'
+            '<button type="button" id="fdm-merge-btn" class="pill-btn sub">Just Transfer / Merge</button>'
+            '<button type="button" id="fdm-cancel-btn" class="pill-btn sub">Cancel</button>'
+            '</div></div></div>'
+        )
     html += '</section>'
 
     pool = v.get("pool") or []
@@ -542,31 +572,47 @@ def dashboard_library(hub, nav):
 
     if active:
         audit_items = v.get("audit") or []
-        audit_cards = "".join(
-            f'<div class="audit-card sev-{esc(item.get("severity", "cleanup"))}">'
-            f'<div class="audit-head"><span class="audit-sev">{esc(item.get("severity", "review").upper())}</span>'
-            f'<strong>{esc(item.get("title", ""))}</strong></div>'
-            f'<p class="note">{esc(item.get("detail", ""))}</p>'
-            + (f'<div class="audit-ex">{", ".join(esc(x) for x in (item.get("examples") or []))}</div>' if item.get("examples") else "")
-            + f'<label class="chk audit-perm"><input type="checkbox" name="perm" value="{esc(item["id"])}"> '
-            'I grant permission to apply this change</label></div>'
-            for item in audit_items
-        )
+        def _render_audit_card(item):
+            thumbs = item.get("thumbs") or []
+            thumb_html = "".join(
+                (f'<img class="audit-thumb" src="{esc(th["cover"])}" alt="" title="{esc(th.get("name",""))}">'
+                 if th.get("cover") else
+                 f'<span class="audit-thumb fallback" title="{esc(th.get("name",""))}">♪</span>')
+                for th in thumbs[:3]
+            ) or (cover_html(item.get("cover"), "audit-thumb"))
+            tag = esc(item.get("tag") or item.get("severity") or "REVIEW")
+            src_lbl = esc(item.get("src_label") or item.get("title") or "")
+            dst_lbl = esc(item.get("dst_label") or "")
+            badge_lbl = esc(item.get("badge") or "")
+            arrow_html = f'<span class="audit-arrow">→</span><span class="audit-dst">{dst_lbl}</span>' if dst_lbl else ""
+            badge_html = f'<span class="audit-prob">{badge_lbl}</span>' if badge_lbl else ""
+            return (
+                f'<label class="audit-card audit-visual sev-{esc(item.get("severity", "cleanup"))}">'
+                f'<input class="audit-chk" type="checkbox" name="perm" value="{esc(item["id"])}" aria-label="{esc(item.get("title",""))}">'
+                f'<div class="audit-thumbs">{thumb_html}</div>'
+                f'<div class="audit-flow">'
+                f'<div class="audit-top"><span class="audit-sev">{tag}</span>{badge_html}</div>'
+                f'<div class="audit-route"><span class="audit-src">{src_lbl}</span>{arrow_html}</div>'
+                f'</div></label>'
+            )
+
+        audit_cards = "".join(_render_audit_card(item) for item in audit_items)
         audit_form = (
             f'<form id="audit-apply-form" action="/audit/apply" method="post">'
             f'<input type="hidden" name="nonce" value="{csrf}"><input type="hidden" name="revision" value="{v["rev"]}">'
+            '<div class="audit-toolbar">'
+            '<button type="button" id="audit-select-all" class="pill-btn sub">Select all</button>'
+            f'<span class="note">{len(audit_items)} visual suggestion(s)</span></div>'
             f'<div class="audit-list">{audit_cards}</div>'
             '<div class="audit-actions">'
-            '<button class="button" name="mode" value="selected" data-tip="Apply only the individually checked changes">Apply checked permissions</button>'
-            '<div class="audit-all-box">'
-            f'<label class="chk"><input type="checkbox" name="confirm_all" value="1"> Grant permission for all {len(audit_items)} changes together</label>'
-            '<button class="button sub" name="mode" value="all" data-tip="Execute all reviewed suggestions sequentially in one run">Approve &amp; do all together</button>'
-            '</div></div></form>'
-        ) if audit_items else '<p class="note">Click <b>Scan library for suggestions</b> to review missing folders, genre sorts, duplicates, and cross-account moves.</p>'
+            '<button class="button" name="mode" value="selected" data-tip="Apply checked suggestions">Apply selected</button>'
+            '<button class="button sub" name="mode" value="all" data-tip="Apply all suggestions">Apply all</button>'
+            '<input type="hidden" name="confirm_all" value="1">'
+            '</div></form>'
+        ) if audit_items else '<p class="note">Click <b>✨ Scan library</b> to view visual folder, genre, duplicate, and sync suggestions.</p>'
         html += (
-            '<details id="ai-audit-panel" class="acc-panel" open><summary><span class="sum-arrow">▾</span> Smart Library Advisor · Review &amp; Approve Changes</summary>'
-            '<p class="note">Reviews your playlists and likes for missing Generes folders, unsorted songs, exact duplicate copies, and cross-account gaps. Nothing changes until you grant permission.</p>'
-            + f("audit", "✨ Scan library for suggestions", kind="sub", attrs='data-tip="Analyze library structure and prepare suggestions for your review"')
+            '<details id="ai-audit-panel" class="acc-panel" open><summary><span class="sum-arrow">▾</span> Smart Library Advisor · Visual Suggestions</summary>'
+            + f("audit", "✨ Scan library", kind="sub", attrs='data-tip="Scan Account 1 and Account 2 for visual suggestions"')
             + audit_form + '</details>'
         )
 
@@ -641,8 +687,8 @@ def dashboard_genres(hub, nav):
                 + '</details>')
 
     html += '<section><h2>Account Categorization Controls</h2><div class="dual-genres">'
-    html += cat_card("Old / Current Account", v["active"], v["auto"], v.get("smart", True), v.get("allow_generes", False), v.get("include_playlists", False), "enable", "pause", "sync")
-    html += cat_card("New / Destination Account", v["next"], v.get("next_auto", False), v.get("next_smart", True), v.get("next_allow_generes", False), v.get("next_include_playlists", False), "enable_target", "pause_target", "sync_target")
+    html += cat_card("Account 1", v["active"], v["auto"], v.get("smart", True), v.get("allow_generes", False), v.get("include_playlists", False), "enable", "pause", "sync")
+    html += cat_card("Account 2", v["next"], v.get("next_auto", False), v.get("next_smart", True), v.get("next_allow_generes", False), v.get("next_include_playlists", False), "enable_target", "pause_target", "sync_target")
     html += '</div></section>'
     return page("Auto-Categorize", html, nav=nav, active_path="/genres", player_bar=render_player_bar(v, csrf))
 
@@ -845,7 +891,7 @@ def dashboard_about(nav=None):
   <div class="shot-cap">Screen 1 · Side-by-Side Library &amp; Center View</div>
   <div class="mock-grid">
     <div class="mock-pane">
-      <div class="mock-tag">OLD ACCOUNT</div>
+      <div class="mock-tag">ACCOUNT 1</div>
       <div class="mock-item is-hl">♥ Liked Songs · 42</div>
       <div class="mock-item">📁 Generes (Folder)</div>
       <div class="mock-item">♪ Gym Mix · 18</div>
@@ -857,7 +903,7 @@ def dashboard_about(nav=None):
       <div class="mock-row">3 · Shararat <span>3:44</span></div>
     </div>
     <div class="mock-pane">
-      <div class="mock-tag">NEW ACCOUNT</div>
+      <div class="mock-tag">ACCOUNT 2</div>
       <div class="mock-item">♥ Liked Songs · 5</div>
       <div class="mock-item">📁 Generes (Folder)</div>
       <div class="mock-item is-drop">Drop target ✓</div>
@@ -1059,12 +1105,7 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
             email_req = "required" if has_admin_email else ""
             hint_note = ("" if has_admin_email else
                          '<p class="auth-hint">Leave email blank for initial Admin sign-in.</p>')
-            mark_svg = ('<svg class="auth-mark" viewBox="0 0 40 40" width="44" height="44" aria-hidden="true">'
-                        '<circle cx="20" cy="20" r="20" fill="#ffffff"/>'
-                        '<path d="M11 15.2c5.9-1.7 12.8-1.4 18.2 1.3" fill="none" stroke="#121212" stroke-width="2.9" stroke-linecap="round"/>'
-                        '<path d="M12.5 20.6c4.9-1.3 10.6-1 15 1.1" fill="none" stroke="#121212" stroke-width="2.5" stroke-linecap="round"/>'
-                        '<path d="M14.2 25.6c3.8-.9 8.1-.7 11.4.9" fill="none" stroke="#121212" stroke-width="2.2" stroke-linecap="round"/>'
-                        '</svg>')
+            mark_svg = '<img class="auth-mark auth-logo" src="/icon-192.png" width="54" height="54" alt="Mixport">'
             body = (
                 f'<div class="auth-card">{mark_svg}<h1 class="auth-title">Welcome back</h1>'
                 f'<form id="login-form" class="auth-form" method="post" action="/login" data-require-email="{"1" if has_admin_email else "0"}">'
@@ -1307,6 +1348,18 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 jid = hub.submit_queued("dedupe_playlist", payload, title="Remove duplicate")
                 return JSONResponse({"ok": bool(jid), "job_id": jid, "queue": hub.queue_items, "seq": hub.completed_seq}, status_code=200 if jid else 409, headers=HEADERS)
             error = hub.submit("dedupe_playlist", payload, data.get("revision", ""))
+        elif path == "/drop_folder":
+            payload = {
+                "src_side": data.get("src_side", "active"),
+                "dst_side": data.get("dst_side", "next"),
+                "src_id": data.get("src_id", ""),
+                "folder_name": data.get("folder_name", ""),
+                "mode": data.get("mode", "folder"),
+            }
+            if is_async:
+                jid = hub.submit_queued("drop_folder", payload, title=f"Folder: {payload['folder_name'] or 'Playlist'}")
+                return JSONResponse({"ok": bool(jid), "job_id": jid, "queue": hub.queue_items, "seq": hub.completed_seq}, status_code=200 if jid else 409, headers=HEADERS)
+            error = hub.submit("drop_folder", payload, data.get("revision", ""))
         elif path in ("/transfer","/recover","/cancel","/merge","/sync","/sync_target","/pause","/pause_target","/snapshot","/erase","/accept"):
             if is_async and path in ("/sync", "/sync_target"):
                 jid = hub.submit_queued(path[1:], data.get("rules", ""), title="Sync library" if path == "/sync" else "Sync destination")
@@ -1319,7 +1372,8 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 pending.clear()
                 confirms.clear()
                 sessions.clear()
-            error = hub.submit(path[1:],data.get("rules",""), None if path == "/erase" else data.get("revision",""))
+            arg_val = {"direction": data.get("direction", "forward")} if path == "/transfer" else data.get("rules", "")
+            error = hub.submit(path[1:], arg_val, None if path == "/erase" else data.get("revision",""))
         else:
             return message("Unknown action.",404)
         return message(error,409) if error else go(next_path)

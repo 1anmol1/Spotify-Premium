@@ -305,8 +305,8 @@ const bindRailToggle = (btn, cls, key, label) => {
     syncState(collapsed);
   });
 };
-bindRailToggle(document.querySelector("#toggle-active"), "is-collapsed-left", "mixport_left", "Old account");
-bindRailToggle(document.querySelector("#toggle-next"), "is-collapsed-right", "mixport_right", "New account");
+bindRailToggle(document.querySelector("#toggle-active"), "is-collapsed-left", "mixport_left", "Account 1");
+bindRailToggle(document.querySelector("#toggle-next"), "is-collapsed-right", "mixport_right", "Account 2");
 
 // Center Stage: Playlist Detail & Individual Song Detail + List/Compact Switcher
 const centerStage = document.querySelector("#center-stage");
@@ -357,7 +357,7 @@ function openPlaylistInCenter(row) {
   const csSyncForm = document.querySelector("#cs-sync-form");
   const renameBtn = document.querySelector("#cs-rename-btn");
   const renameBox = document.querySelector("#cs-rename-box");
-  const acctLabel = side === "next" ? "New account" : "Old account";
+  const acctLabel = side === "next" ? "Account 2" : "Account 1";
   if (csKind) csKind.textContent = `${acctLabel} · ` + (pid === "__liked__" ? "Liked Songs" : (owned ? "Private Playlist" : "Playlist"));
   if (csSyncForm) csSyncForm.action = side === "next" ? "/sync_target" : "/sync";
   if (csTitle) csTitle.textContent = title;
@@ -593,6 +593,9 @@ function bindInteractiveRows(root) {
 const canDropOnZone = zone => {
   if (!dragData) return false;
   if (dragData.side !== zone.dataset.dropSide) return true;
+  if (dragData.kind === "playlist" && zone.classList.contains("pl-row") && zone.dataset.kind === "playlist") {
+    return Boolean(zone.dataset.id && zone.dataset.id !== dragData.id);
+  }
   return Boolean(
     !zone.classList.contains("canvas")
     && dragData.kind === "track"
@@ -600,6 +603,91 @@ const canDropOnZone = zone => {
     && zone.dataset.dropTarget !== dragData.listId
   );
 };
+
+const folderModal = document.querySelector("#folder-drop-modal");
+let pendingFolderDrop = null;
+
+function suggestFolderName(srcTitle, dstTitle) {
+  const txt = `${srcTitle} ${dstTitle}`.toLowerCase();
+  const pairs = [
+    ["gym", "Workout"], ["workout", "Workout"], ["fitness", "Workout"],
+    ["phonk", "Phonk"], ["chill", "Chill"], ["lofi", "Lofi"], ["lo-fi", "Lofi"],
+    ["bollywood", "Bollywood"], ["hindi", "Bollywood"], ["punjabi", "Punjabi"],
+    ["sad", "Sad"], ["romantic", "Romantic"], ["love", "Romantic"],
+    ["party", "Party"], ["rap", "Rap"], ["pop", "Pop"], ["rock", "Rock"], ["indie", "Indie"],
+  ];
+  for (const [kw, label] of pairs) {
+    if (txt.includes(kw)) return label;
+  }
+  const cleanDst = String(dstTitle || "").split(" · ")[0].trim();
+  return cleanDst && cleanDst.length <= 24 ? cleanDst : "Generes";
+}
+
+function openFolderDropPrompt(data, zone) {
+  if (!folderModal) return false;
+  const srcRow = document.querySelector(`.pl-row[data-side="${CSS.escape(data.side)}"][data-id="${CSS.escape(data.id)}"]`);
+  const srcTitle = (srcRow && srcRow.dataset.title) || "Playlist";
+  const dstTitle = zone.dataset.title || "Target Playlist";
+  const aiGuess = suggestFolderName(srcTitle, dstTitle);
+  pendingFolderDrop = {
+    srcSide: data.side,
+    dstSide: zone.dataset.dropSide,
+    srcId: data.id,
+    srcTitle,
+    dstTitle,
+    aiGuess,
+  };
+  const vis = document.querySelector("#fdm-visual");
+  const inp = document.querySelector("#fdm-name");
+  const hint = document.querySelector("#fdm-ai-hint");
+  if (vis) vis.innerHTML = `<span><b>${escHtml(srcTitle)}</b></span><span class="audit-arrow">→</span><span><b>${escHtml(dstTitle)}</b></span>`;
+  if (inp) inp.value = aiGuess;
+  if (hint) hint.textContent = `AI suggestion: ${aiGuess}`;
+  folderModal.hidden = false;
+  if (inp) inp.focus();
+  return true;
+}
+
+if (folderModal) {
+  const aiBtn = document.querySelector("#fdm-ai-btn");
+  const createBtn = document.querySelector("#fdm-create-btn");
+  const mergeBtn = document.querySelector("#fdm-merge-btn");
+  const cancelBtn = document.querySelector("#fdm-cancel-btn");
+  const nameInp = document.querySelector("#fdm-name");
+  if (aiBtn) aiBtn.addEventListener("click", () => { if (pendingFolderDrop && nameInp) nameInp.value = pendingFolderDrop.aiGuess; });
+  if (cancelBtn) cancelBtn.addEventListener("click", () => { pendingFolderDrop = null; folderModal.hidden = true; });
+  const runFolderDrop = async mode => {
+    if (!pendingFolderDrop || !navigator.onLine) return;
+    const fname = (nameInp && nameInp.value.trim()) || pendingFolderDrop.aiGuess || "Generes";
+    const info = pendingFolderDrop;
+    pendingFolderDrop = null;
+    folderModal.hidden = true;
+    const csrf = (bgDock && bgDock.dataset.csrf) || (document.querySelector('input[name="nonce"]') && document.querySelector('input[name="nonce"]').value) || "";
+    const body = new URLSearchParams({
+      nonce: csrf,
+      src_side: info.srcSide,
+      dst_side: info.dstSide,
+      src_id: info.srcId,
+      folder_name: fname,
+      mode,
+    });
+    try {
+      const res = await fetch("/drop_folder", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/x-www-form-urlencoded", "X-Mixport-Async": "1" },
+        body,
+      });
+      if (res.ok) {
+        const d = await res.json();
+        renderBgQueue(d.queue, mode === "folder" ? `Creating folder '${fname}'…` : `Transferring '${info.srcTitle}'…`, true);
+        startBgPoller();
+      }
+    } catch (_) {}
+  };
+  if (createBtn) createBtn.addEventListener("click", () => runFolderDrop("folder"));
+  if (mergeBtn) mergeBtn.addEventListener("click", () => runFolderDrop("merge"));
+}
 
 function bindDropZones(root) {
   const zones = [];
@@ -618,7 +706,12 @@ function bindDropZones(root) {
       event.preventDefault();
       event.stopPropagation();
       zone.classList.remove("is-over");
-      const targetPid = dragData.kind === "track" ? (zone.dataset.dropTarget || "__liked__") : "";
+      if (dragData.kind === "playlist" && zone.classList.contains("pl-row") && zone.dataset.kind === "playlist") {
+        if (openFolderDropPrompt(dragData, zone)) return;
+      }
+      const targetPid = dragData.kind === "track"
+        ? ((zone.dataset.dropTarget === "__new_playlist__" ? "__liked__" : zone.dataset.dropTarget) || "__liked__")
+        : "";
       submitMove(dragData.side, dragData.kind, dragData.id, targetPid, zone.dataset.dropSide, dragData.listId);
     });
   });
@@ -626,8 +719,8 @@ function bindDropZones(root) {
 
 function bindCanvasArea(root) {
   if (!root) return;
-  bindRailToggle(root.querySelector("#toggle-active"), "is-collapsed-left", "mixport_left", "Old account");
-  bindRailToggle(root.querySelector("#toggle-next"), "is-collapsed-right", "mixport_right", "New account");
+  bindRailToggle(root.querySelector("#toggle-active"), "is-collapsed-left", "mixport_left", "Account 1");
+  bindRailToggle(root.querySelector("#toggle-next"), "is-collapsed-right", "mixport_right", "Account 2");
   root.querySelectorAll(".toggle-create").forEach(btn => {
     btn.addEventListener("click", () => {
       const side = btn.dataset.side;
@@ -1372,6 +1465,15 @@ if (poolSelAll) {
     const allChecked = boxes.length > 0 && boxes.every(b => b.checked);
     boxes.forEach(b => { b.checked = !allChecked; });
     poolSelAll.textContent = allChecked ? "Select all" : "Clear all";
+  });
+}
+const auditSelAll = document.querySelector("#audit-select-all");
+if (auditSelAll) {
+  auditSelAll.addEventListener("click", () => {
+    const boxes = Array.from(document.querySelectorAll('#audit-apply-form input[name="perm"]'));
+    const allChecked = boxes.length > 0 && boxes.every(b => b.checked);
+    boxes.forEach(b => { b.checked = !allChecked; });
+    auditSelAll.textContent = allChecked ? "Select all" : "Clear all";
   });
 }
 const poolRemoveForm = document.querySelector("#pool-remove-form");
