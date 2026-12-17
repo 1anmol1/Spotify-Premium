@@ -642,10 +642,21 @@ class Tests(unittest.TestCase):
                     break
                 time.sleep(.02)
             with TestClient(website, base_url=base, headers={"Origin": base}) as u_c:
+                # /about accessible publicly & when signed in
+                pub_about = u_c.get("/about")
+                self.assertEqual(pub_about.status_code, 200)
+                self.assertIn("about-pair", pub_about.text)
+                self.assertIn("Get to Know Mixport", pub_about.text)
                 u_home = u_c.post("/login", data={"email": "std@example.com", "password": "UserPass123!"})
                 u_nonce = re.search('name="nonce" value="([^"]+)"', u_home.text)[1]
                 self.assertEqual(u_c.post("/admin/health_check", data={"nonce": u_nonce}).status_code, 403)
                 self.assertEqual(u_c.post("/admin/clear_errors", data={"nonce": u_nonce}).status_code, 403)
+
+        # Same-library playlist drag-and-drop (even with single account connected!)
+        self.old.add("destlist", [], 1)
+        self.h.perform("move", {"direction": "same_active", "kind": "track", "id": track("c"), "src_list": "mylist", "target": "destlist"})
+        self.assertIn(track("c"), self.old.playlists["destlist"]["songs"])
+        self.assertNotIn(track("c"), self.old.playlists["mylist"]["songs"])
 
 
 if __name__=="__main__":

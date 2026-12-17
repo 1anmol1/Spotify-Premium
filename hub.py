@@ -383,12 +383,45 @@ class Hub:
             self.status = "Hourly checks paused for Destination account. Existing Spotify playlists remain."
             return
         if job == "move":
-            if not dest:
-                raise sp.StopSync("Connect both accounts before dragging between canvases.")
             direction = (arg or {}).get("direction", "forward")
             kind = (arg or {}).get("kind", "")
             item_id = (arg or {}).get("id", "")
             target_pid = (arg or {}).get("target") or None
+            src_list = (arg or {}).get("src_list") or ""
+            if direction in ("same_active", "same_next"):
+                acct = dest if (direction == "same_next" and dest) else active
+                if not acct or kind != "track":
+                    raise sp.StopSync("Select a valid song and target playlist in your library.")
+                if src_list and target_pid and src_list == target_pid:
+                    raise sp.StopSync("Song is already in this playlist.")
+                self.step(30, "Updating song destination in your library…")
+                api, prof = self.open(acct)
+                res = sp.transfer_item(api, api, prof, "track", item_id, target_pid)
+                removed_src = False
+                if src_list and src_list not in ("__liked__", "top", "recent"):
+                    try:
+                        pl_info = api.call("GET", f"/playlists/{src_list}?fields=id,name,owner(id)")
+                        if (pl_info.get("owner") or {}).get("id") == prof["id"]:
+                            rows = [sp.entry(r).get("uri") for r in sp.playlist_rows(api, src_list)]
+                            indices = [i for i, u in enumerate(rows) if u == item_id]
+                            if indices:
+                                api.call("DELETE", f"/playlists/{src_list}/items", {"items": [{"uri": item_id}]})
+                                for pos in indices[1:]:
+                                    api.call("POST", f"/playlists/{src_list}/items", {"uris": [item_id], "position": pos - 1})
+                                removed_src = True
+                    except Exception as err:
+                        self.record_error("move_same", err)
+                self.step(85, "Refreshing library…")
+                prev = sp.preview_library(api, prof)
+                if acct is dest:
+                    dest["preview"] = prev
+                else:
+                    d["preview"] = prev
+                self.status = ("Moved song to selected playlist." if removed_src else res["message"])
+                d["last"] = stamp()
+                return
+            if not dest:
+                raise sp.StopSync("Connect both accounts before dragging between canvases.")
             if direction == "reverse":
                 src_acct, dst_acct = dest, active
                 src_prev = dest.setdefault("preview", {})

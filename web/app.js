@@ -363,12 +363,17 @@ document.querySelectorAll(".canvas-search").forEach(input => {
 // Bidirectional Drag & Drop + Song Detail + Dedupe actions
 const moveForm = document.querySelector("#move-form");
 const dedupeForm = document.querySelector("#dedupe-form");
-function submitMove(srcSide, kind, id, targetPid) {
+function submitMove(srcSide, kind, id, targetPid, dstSide, srcList) {
   if (!moveForm || !navigator.onLine || !kind || !id) return;
-  const direction = srcSide === "next" ? "reverse" : "forward";
+  const targetSide = dstSide || (srcSide === "active" ? "next" : "active");
+  const direction = (srcSide === targetSide)
+    ? (srcSide === "next" ? "same_next" : "same_active")
+    : (srcSide === "next" ? "reverse" : "forward");
   moveForm.querySelector('[name="direction"]').value = direction;
   moveForm.querySelector('[name="kind"]').value = kind;
   moveForm.querySelector('[name="id"]').value = id;
+  const sl = moveForm.querySelector('[name="src_list"]');
+  if (sl) sl.value = srcList || "";
   moveForm.querySelector('[name="target"]').value = targetPid || "__liked__";
   sessionStorage.setItem("mixport_scroll", String(window.scrollY));
   moveForm.requestSubmit ? moveForm.requestSubmit() : moveForm.submit();
@@ -378,7 +383,7 @@ let dragData = null;
 function bindInteractiveRows(root) {
   root.querySelectorAll('[draggable="true"][data-kind]').forEach(el => {
     el.addEventListener("dragstart", event => {
-      dragData = { side: el.dataset.side, kind: el.dataset.kind, id: el.dataset.id };
+      dragData = { side: el.dataset.side, kind: el.dataset.kind, id: el.dataset.id, listId: el.dataset.listId || "" };
       el.classList.add("is-dragging");
       event.dataTransfer.setData("text/plain", JSON.stringify(dragData));
     });
@@ -447,7 +452,7 @@ const sdAddPl = document.querySelector("#sd-add-pl");
 if (sdAddPl) {
   sdAddPl.addEventListener("click", () => {
     const sel = document.querySelector("#sd-pl-select");
-    if (activeSongCtx && sel) submitMove(activeSongCtx.side, "track", activeSongCtx.id, sel.value || "__liked__");
+    if (activeSongCtx && sel) submitMove(activeSongCtx.side, "track", activeSongCtx.id, sel.value || "__liked__", "active", activeSongCtx.listId);
   });
 }
 const sdDedupe = document.querySelector("#sd-dedupe");
@@ -462,21 +467,31 @@ if (sdDedupe) {
   });
 }
 
+const canDropOnZone = zone => {
+  if (!dragData) return false;
+  if (dragData.side !== zone.dataset.dropSide) return true;
+  return Boolean(
+    !zone.classList.contains("canvas")
+    && dragData.kind === "track"
+    && zone.dataset.dropTarget
+    && zone.dataset.dropTarget !== dragData.listId
+  );
+};
 document.querySelectorAll("[data-drop-side]").forEach(zone => {
   zone.addEventListener("dragover", event => {
-    if (!dragData || dragData.side === zone.dataset.dropSide) return;
+    if (!canDropOnZone(zone)) return;
     event.preventDefault();
     event.stopPropagation();
     zone.classList.add("is-over");
   });
   zone.addEventListener("dragleave", () => zone.classList.remove("is-over"));
   zone.addEventListener("drop", event => {
-    if (!dragData || dragData.side === zone.dataset.dropSide) return;
+    if (!canDropOnZone(zone)) return;
     event.preventDefault();
     event.stopPropagation();
     zone.classList.remove("is-over");
     const targetPid = dragData.kind === "track" ? (zone.dataset.dropTarget || "__liked__") : "";
-    submitMove(dragData.side, dragData.kind, dragData.id, targetPid);
+    submitMove(dragData.side, dragData.kind, dragData.id, targetPid, zone.dataset.dropSide, dragData.listId);
   });
 });
 

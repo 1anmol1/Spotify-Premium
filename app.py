@@ -39,19 +39,20 @@ def page(title, body, code=200, nav=None, active_path="/", auth_mode=False, play
                 ("/", "Library & Transfer", "Side-by-side Spotify libraries, songs, and transfers"),
                 ("/genres", "Auto-Categorize", "Live single-word genre categorization"),
                 ("/discover", "Discover & Tools", "Catalog search, similar songs, Top Tracks, and Library Mix"),
-                ("/settings", "Settings & Admin", "User accounts, Developer API, snapshot, and data controls"),
+                ("/about", "About Mixport", "Visual side-by-side guide to Mixport features"),
+                ("/settings", "Settings & Admin", "User accounts, Developer API, health, and data controls"),
                 ("/privacy", "Privacy", "Detailed data privacy and security policy"),
             )
         )
         nav_html = f'<nav class="top-nav" aria-label="Dashboard sections"><div class="nav-tabs">{tabs}</div><div class="nav-user">{role_badge}{logout_btn}</div></nav>'
     main_html = (
-        f'<main class="auth-shell">{body}<footer class="auth-foot"><a href="/privacy">Privacy &amp; security</a> · '
+        f'<main class="auth-shell">{body}<footer class="auth-foot"><a href="/about">Get to know Mixport</a> · <a href="/privacy">Privacy &amp; security</a> · '
         '<a href="https://www.spotify.com/account/apps/">Manage Spotify access</a> · Mixport</footer></main>'
         if auth_mode else
         f'<main><header><a href="/" class="brand"><img src="/icon-192.png" width="38" height="38" alt="">Mixport</a>'
         f'<div class="hdr-right"><a href="/" class="home-pill" data-tip="Home">⌂</a><button id="install" hidden>Install App</button></div></header>{nav_html}<div id="network" hidden>Offline · reconnect before making changes</div>'
         f'<h1 class="page-title">{esc(title)}</h1>{body}{player_bar}'
-        '<footer><a href="/privacy">Privacy &amp; security</a> · <a href="https://www.spotify.com/account/apps/">Manage Spotify access</a>'
+        '<footer><a href="/about">Get to know Mixport</a> · <a href="/privacy">Privacy &amp; security</a> · <a href="https://www.spotify.com/account/apps/">Manage Spotify access</a>'
         '<details><summary>Install Mixport as an app</summary>Android · Chrome menu → Add to Home screen → Install.'
         '<br>iPhone · Safari → Share → Add to Home Screen → Open as Web App → Add.</details>'
         'Mixport personal library manager. Uses official Spotify Web API.</footer></main>'
@@ -446,14 +447,16 @@ def dashboard_library(hub, nav):
     html += render_canvas("next", dest, v.get("next_preview") or {}, csrf, v["rev"], has_both, allow_g=bool(v.get("next_allow_generes")))
     html += '</div>'
 
-    if has_both:
+    if active:
         html += ('<form id="move-form" action="/move" method="post" hidden>'
                  f'<input type="hidden" name="nonce" value="{csrf}">'
                  f'<input type="hidden" name="revision" value="{v["rev"]}">'
                  '<input type="hidden" name="direction" value="forward">'
                  '<input type="hidden" name="kind" value="">'
                  '<input type="hidden" name="id" value="">'
+                 '<input type="hidden" name="src_list" value="">'
                  '<input type="hidden" name="target" value=""></form>')
+    if has_both:
         html += '<div class="transfer-bar">' + f("transfer", "Transfer entire library (Old → New)", attrs='id="transfer-form"')
         if v["backup"] and nav["role"] == "admin":
             html += f("recover", f"Use temporary snapshot (expires {v['backup']})", kind="sub")
@@ -784,6 +787,97 @@ def dashboard_settings(hub, nav):
     return page("Settings & Admin", html, nav=nav, active_path="/settings", player_bar=render_player_bar(v, csrf))
 
 
+def dashboard_about(nav=None):
+    """Render an accessible visual side-by-side overview of Mixport features."""
+    body = """<section class="about-hero">
+<h2>What is Mixport?</h2>
+<p>Mixport is a private, installable Spotify library workspace built on the official Spotify Web API. Transfer your saved songs, playlists, albums, podcasts, and followed artists between your own Spotify accounts, reorganize songs across playlists by drag-and-drop, group songs into genre playlists, and keep shared playlists free of duplicate tracks.</p>
+<div class="about-steps">
+  <div class="about-step"><span>1</span><strong>Sign in safely</strong><small>Admin sets up login email/password accounts; Spotify tokens stay encrypted.</small></div>
+  <div class="about-step"><span>2</span><strong>Connect libraries</strong><small>Link Old and New Spotify accounts, or add extra accounts into Multi-Account Sync.</small></div>
+  <div class="about-step"><span>3</span><strong>Drag, sort &amp; review</strong><small>Move songs across accounts or into playlists, or review Library Advisor changes first.</small></div>
+  <div class="about-step"><span>4</span><strong>Play &amp; maintain</strong><small>Use Spotify Connect controls (Premium), clean duplicates, and run hourly genre syncs.</small></div>
+</div>
+</section>
+
+<section class="about-pair">
+<div class="about-shot">
+  <div class="shot-cap">Screen 1 · Side-by-Side Library &amp; Center View</div>
+  <div class="mock-grid">
+    <div class="mock-pane">
+      <div class="mock-tag">OLD ACCOUNT</div>
+      <div class="mock-item is-hl">♥ Liked Songs · 42</div>
+      <div class="mock-item">📁 Generes (Folder)</div>
+      <div class="mock-item">♪ Gym Mix · 18</div>
+    </div>
+    <div class="mock-center">
+      <div class="mock-hero">Liked Songs · 42 songs</div>
+      <div class="mock-row">1 · Morni <span>2:51</span></div>
+      <div class="mock-row is-hl">2 · Tauba Tauba <span>3:27 →</span></div>
+      <div class="mock-row">3 · Shararat <span>3:44</span></div>
+    </div>
+    <div class="mock-pane">
+      <div class="mock-tag">NEW ACCOUNT</div>
+      <div class="mock-item">♥ Liked Songs · 5</div>
+      <div class="mock-item">📁 Generes (Folder)</div>
+      <div class="mock-item is-drop">Drop target ✓</div>
+    </div>
+  </div>
+</div>
+<div class="about-shot">
+  <div class="shot-cap">Screen 2 · Own-Library Drag &amp; Drop Destination</div>
+  <div class="mock-stack">
+    <div class="mock-pill">Drag track: <b>Tauba Tauba</b> (from Liked Songs or Playlist A)</div>
+    <div class="mock-arrow">↓ Drop directly onto your own playlist</div>
+    <div class="mock-pane">
+      <div class="mock-tag">YOUR PLAYLISTS</div>
+      <div class="mock-item">♪ Late Night</div>
+      <div class="mock-item is-drop">♪ Gym Mix ← Moved &amp; deduplicated ✓</div>
+    </div>
+    <p class="note">Change any song’s destination across accounts <b>or</b> directly between playlists inside your own Spotify library.</p>
+  </div>
+</div>
+</section>
+
+<section class="about-pair">
+<div class="about-shot">
+  <div class="shot-cap">Screen 3 · Generes Folder &amp; Live Categorization</div>
+  <div class="mock-stack">
+    <div class="mock-item is-hl">📁 Generes</div>
+    <div class="mock-tree">
+      <div class="mock-item">♪ Bollywood · 14 songs</div>
+      <div class="mock-item">♪ Punjabi · 9 songs</div>
+      <div class="mock-item">♪ Phonk · 6 songs</div>
+    </div>
+    <p class="note">Mixport asks your permission first if a Generes folder doesn’t exist yet, then creates missing genre playlists cleanly.</p>
+  </div>
+</div>
+<div class="about-shot">
+  <div class="shot-cap">Screen 4 · AI Library Advisor, Multi-User Warnings &amp; Multi-Account Sync</div>
+  <div class="mock-stack">
+    <div class="mock-warn">⚠ Diff users (userA, userB) · Morni &amp; Morni (Slowed) → [✕ Remove all similar songs]</div>
+    <div class="mock-card">
+      <div class="mock-tag">LIBRARY ADVISOR</div>
+      <div class="mock-row">[✓] Grant permission to organize 12 songs into Generes</div>
+      <div class="mock-row">[✓] Remove 3 duplicate/similar tracks in Gym Mix</div>
+      <div class="mock-pill">Apply checked · or · Do all together</div>
+    </div>
+    <p class="note">Also consolidate 2+ source accounts into one destination account and monitor live API/tier health on the Admin page.</p>
+  </div>
+</div>
+</section>
+
+<section>
+<h2>Spotify Personal API Transparency</h2>
+<ul>
+  <li><strong>Included &amp; Verified:</strong> OAuth PKCE login, Liked Songs &amp; Owned Playlists transfer/merge, Catalog Search (up to 10 results), Top Tracks/Artists, Recently Played, Offline CSV Export, Multi-Account consolidation, and Spotify Connect playback controls on eligible Premium accounts.</li>
+  <li><strong>Personal Tier Guardrails:</strong> Spotify restricts third-party AI model training, deprecated Recommendations/Audio Features endpoints, and desktop client folder creation APIs—so Mixport runs genre classification locally and groups genre playlists in a <code>Generes</code> folder view cleanly.</li>
+</ul>
+<p><a class="button" href="/">Open Dashboard</a></p>
+</section>"""
+    return page("Get to Know Mixport", body, nav=nav, active_path="/about")
+
+
 def build(client, origin, password, secret, directory, store=None, admin_email=""):
     admin_email = (admin_email or "").strip().casefold()
     if store is None:
@@ -853,6 +947,9 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                     del store[key]
         cookie = request.cookies.get(COOKIE, "")
         session = sessions.get(cookie)
+        if get and path == "/about":
+            about_nav = {"csrf": session[1], "role": session[2], "email": session[3]} if session else None
+            return dashboard_about(about_nav)
         data = {}
         if not get:
             if request.headers.get("origin") != origin:
@@ -1082,6 +1179,7 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 "direction": data.get("direction", "forward"),
                 "kind": data.get("kind", ""),
                 "id": data.get("id", ""),
+                "src_list": data.get("src_list", ""),
                 "target": data.get("target", ""),
             }
             error = hub.submit("move", payload, data.get("revision", ""))

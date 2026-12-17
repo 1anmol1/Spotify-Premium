@@ -481,6 +481,42 @@ button:disabled { opacity: .55; cursor: wait; transform: none; }
   background: var(--card2); border: 1px solid var(--line); border-radius: 10px;
 }
 .health-row strong, .err-row strong { display: block; font-size: 13px; }
+
+/* Get to Know Mixport Side-by-Side Visual Guide */
+.about-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-top: 12px; }
+.about-step {
+  padding: 12px; background: var(--card2); border: 1px solid var(--line); border-radius: 10px;
+}
+.about-step span {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; border-radius: 50%; background: var(--green); color: #000;
+  font-weight: 800; font-size: 12px; margin-bottom: 6px;
+}
+.about-step strong { display: block; font-size: 13.5px; margin-bottom: 3px; }
+.about-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: stretch; }
+.about-shot {
+  padding: 12px; border-radius: 12px; background: #0c0c0c; border: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 10px;
+}
+.shot-cap { font-size: 12px; font-weight: 700; color: var(--green-hi); text-transform: uppercase; letter-spacing: .8px; }
+.mock-grid { display: grid; grid-template-columns: 1fr 1.3fr 1fr; gap: 8px; }
+.mock-pane, .mock-center, .mock-card {
+  background: var(--panel); border: 1px solid #2b2b2b; border-radius: 8px; padding: 8px;
+  display: flex; flex-direction: column; gap: 5px; font-size: 11.5px;
+}
+.mock-tag { font-size: 9.5px; font-weight: 800; letter-spacing: .8px; color: var(--green-hi); }
+.mock-hero { padding: 6px 8px; border-radius: 6px; background: linear-gradient(135deg, #3c2a24, #1b1b1b); font-weight: 700; font-size: 12px; }
+.mock-item, .mock-row {
+  padding: 5px 7px; border-radius: 6px; background: #1a1a1a; border: 1px solid #262626;
+  display: flex; justify-content: space-between; align-items: center; gap: 6px;
+}
+.mock-item.is-hl, .mock-row.is-hl { background: #242424; border-color: #3c3c3c; }
+.mock-item.is-drop { background: #14331f; border-color: var(--green-hi); color: var(--green-hi); font-weight: 600; }
+.mock-stack { display: flex; flex-direction: column; gap: 8px; }
+.mock-tree { margin-left: 14px; padding-left: 8px; border-left: 2px solid #2b6b40; display: flex; flex-direction: column; gap: 5px; }
+.mock-pill { padding: 6px 10px; border-radius: 8px; background: #18231a; border: 1px solid #2b6b40; font-size: 12px; text-align: center; }
+.mock-arrow { text-align: center; color: var(--green-hi); font-weight: 700; font-size: 12px; }
+.mock-warn { padding: 7px 10px; border-radius: 8px; background: #2d1a14; border: 1px solid #7d3629; color: #ffd085; font-size: 11.5px; font-weight: 600; }
 .track-row.is-dup { background: #29181b; }
 .empty-cell { text-align: center; color: var(--muted); padding: 16px 8px; }
 .mini-move, .mini-dedupe, .mini-play, .mini-queue {
@@ -639,6 +675,7 @@ footer summary { margin-bottom: 8px; }
 /* Tablet & Mobile Responsive */
 @media (max-width: 1079px) {
   .spotify-shell { grid-template-columns: 1fr; }
+  .about-pair, .mock-grid { grid-template-columns: 1fr; }
   .rail-btn { display: none; }
   .center-stage { display: none; }
   .center-stage.is-song-open { display: block; order: -1; }
