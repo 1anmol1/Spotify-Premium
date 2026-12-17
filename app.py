@@ -163,7 +163,7 @@ def _fmt_total_dur(tracks):
     return f"{hrs} hr {mins} min" if hrs else f"{mins} min {secs} sec"
 
 
-def render_canvas(side, acct, preview, csrf, rev, has_other):
+def render_canvas(side, acct, preview, csrf, rev, has_other, allow_g=False):
     role = "Current" if side == "active" else "Destination"
     badge = "Old account" if side == "active" else "New account"
     arrow = "→" if side == "active" else "←"
@@ -264,30 +264,45 @@ def render_canvas(side, acct, preview, csrf, rev, has_other):
         else:
             pl_groups.append(item_html)
 
-    folder_create = form(
-        csrf,
-        "create_playlist",
-        "+ Add",
-        '<input type="hidden" name="revision" value="' + rev + '">'
-        f'<input type="hidden" name="side" value="{side}"><input type="hidden" name="in_generes" value="1">'
-        '<input name="name" maxlength="80" required placeholder="Add genre (e.g. Phonk)…">',
-        kind="pill-btn",
-        attrs='class="folder-create" data-tip="Create missing genre playlist inside Generes folder"',
-    )
-    folder_body = (
-        "".join(genre_pl_groups)
-        if genre_pl_groups
-        else '<div class="folder-empty">No genre playlists yet — add one below or run Auto-Categorize.</div>'
-    )
-    folder_open = bool(genre_pl_groups)
-    folder_html = (
-        f'<div class="pl-group folder-group{" is-open" if folder_open else ""}" data-group="__generes__" data-side="{side}">'
-        f'<div class="pl-row" data-toggle="__generes__" data-side="{side}" data-search="generes folder" data-tip="Generes folder · {len(genre_pl_groups)} playlists">'
-        f'<button type="button" class="chev" data-tip="Expand or minimize Generes folder" aria-expanded="{"true" if folder_open else "false"}">{"▾" if folder_open else "▸"}</button>'
-        f'<span class="folder-tile" aria-hidden="true">{folder_svg}</span>'
-        f'<div class="pl-meta"><strong>Generes</strong><small>Folder · {len(genre_pl_groups)} genre playlists</small></div></div>'
-        f'<div class="inline-songs"><div class="inline-inner folder-inner">{folder_body}{folder_create}</div></div></div>'
-    )
+    if genre_pl_groups or allow_g:
+        folder_create = form(
+            csrf,
+            "create_playlist",
+            "+ Add",
+            '<input type="hidden" name="revision" value="' + rev + '">'
+            f'<input type="hidden" name="side" value="{side}"><input type="hidden" name="in_generes" value="1">'
+            '<input name="name" maxlength="80" required placeholder="Add genre (e.g. Phonk)…">',
+            kind="pill-btn",
+            attrs='class="folder-create" data-tip="Create missing genre playlist inside Generes folder"',
+        )
+        folder_body = (
+            "".join(genre_pl_groups)
+            if genre_pl_groups
+            else '<div class="folder-empty">No genre playlists yet — add one below or run Auto-Categorize.</div>'
+        )
+        folder_open = bool(genre_pl_groups)
+        folder_html = (
+            f'<div class="pl-group folder-group{" is-open" if folder_open else ""}" data-group="__generes__" data-side="{side}">'
+            f'<div class="pl-row" data-toggle="__generes__" data-side="{side}" data-search="generes folder" data-tip="Generes folder · {len(genre_pl_groups)} playlists">'
+            f'<button type="button" class="chev" data-tip="Expand or minimize Generes folder" aria-expanded="{"true" if folder_open else "false"}">{"▾" if folder_open else "▸"}</button>'
+            f'<span class="folder-tile" aria-hidden="true">{folder_svg}</span>'
+            f'<div class="pl-meta"><strong>Generes</strong><small>Folder · {len(genre_pl_groups)} genre playlists</small></div></div>'
+            f'<div class="inline-songs"><div class="inline-inner folder-inner">{folder_body}{folder_create}</div></div></div>'
+        )
+    else:
+        en_action = "enable" if side == "active" else "enable_target"
+        folder_html = (
+            f'<div class="pl-group generes-ask" data-group="__generes_ask__" data-side="{side}">'
+            f'<div class="ask-head"><span class="folder-tile" aria-hidden="true">{folder_svg}</span>'
+            f'<div class="pl-meta"><strong>Create Generes folder?</strong>'
+            f'<small>No Generes folder found in {badge}. Allow Mixport to organize genres?</small></div></div>'
+            + form(csrf, en_action, "✓ Allow & create Generes",
+                   '<input type="hidden" name="revision" value="' + rev + '">'
+                   '<input type="hidden" name="smart" value="1"><input type="hidden" name="include_playlists" value="1">'
+                   '<label class="chk"><input type="checkbox" name="allow_generes" value="1" required> Allow creating Generes playlists</label>',
+                   kind="pill-btn", attrs='class="ask-form" data-tip="Ask permission before creating Generes folder playlists"')
+            + '</div>'
+        )
 
     return (f'<div class="canvas drop-canvas pane-{side}" data-canvas="{side}" data-drop-side="{side}" data-drop-target="__liked__">'
             f'{head}<div class="pane-body">{create_box}{lib_head}<div class="pl-list">{liked_group}{folder_html}{"".join(pl_groups)}</div></div></div>')
@@ -426,9 +441,9 @@ def dashboard_library(hub, nav):
     if has_both:
         html += '<small>Select a playlist or song to open it in the center view, or drag songs and playlists between Old and New accounts.</small>'
     html += '</div><div id="spotify-shell" class="spotify-shell">'
-    html += render_canvas("active", active, v.get("preview") or {}, csrf, v["rev"], has_both)
+    html += render_canvas("active", active, v.get("preview") or {}, csrf, v["rev"], has_both, allow_g=bool(v.get("allow_generes")))
     html += render_center_stage(v, csrf, has_both)
-    html += render_canvas("next", dest, v.get("next_preview") or {}, csrf, v["rev"], has_both)
+    html += render_canvas("next", dest, v.get("next_preview") or {}, csrf, v["rev"], has_both, allow_g=bool(v.get("next_allow_generes")))
     html += '</div>'
 
     if has_both:
@@ -481,6 +496,36 @@ def dashboard_library(hub, nav):
         + f("authorize", "+ Connect another Spotify account", '<input type="hidden" name="mode" value="pool">', kind="sub")
         + multi_form + '</details>'
     )
+
+    if active:
+        audit_items = v.get("audit") or []
+        audit_cards = "".join(
+            f'<div class="audit-card sev-{esc(item.get("severity", "cleanup"))}">'
+            f'<div class="audit-head"><span class="audit-sev">{esc(item.get("severity", "review").upper())}</span>'
+            f'<strong>{esc(item.get("title", ""))}</strong></div>'
+            f'<p class="note">{esc(item.get("detail", ""))}</p>'
+            + (f'<div class="audit-ex">{", ".join(esc(x) for x in (item.get("examples") or []))}</div>' if item.get("examples") else "")
+            + f'<label class="chk audit-perm"><input type="checkbox" name="perm" value="{esc(item["id"])}"> '
+            'I grant permission to apply this change</label></div>'
+            for item in audit_items
+        )
+        audit_form = (
+            f'<form id="audit-apply-form" action="/audit/apply" method="post">'
+            f'<input type="hidden" name="nonce" value="{csrf}"><input type="hidden" name="revision" value="{v["rev"]}">'
+            f'<div class="audit-list">{audit_cards}</div>'
+            '<div class="audit-actions">'
+            '<button class="button" name="mode" value="selected" data-tip="Apply only the individually checked changes">Apply checked permissions</button>'
+            '<div class="audit-all-box">'
+            f'<label class="chk"><input type="checkbox" name="confirm_all" value="1"> Grant permission for all {len(audit_items)} changes together</label>'
+            '<button class="button sub" name="mode" value="all" data-tip="Execute all reviewed suggestions sequentially in one run">Approve &amp; do all together</button>'
+            '</div></div></form>'
+        ) if audit_items else '<p class="note">Click <b>Scan library for suggestions</b> to review missing folders, genre sorts, duplicates, and cross-account moves.</p>'
+        html += (
+            '<details id="ai-audit-panel" class="acc-panel" open><summary><span class="sum-arrow">▾</span> Smart Library Advisor · Review &amp; Approve Changes</summary>'
+            '<p class="note">Reviews your playlists and likes for missing Generes folders, unsorted songs, duplicates/similar copies, and cross-account gaps. Nothing changes until you grant permission.</p>'
+            + f("audit", "✨ Scan library for suggestions", kind="sub", attrs='data-tip="Analyze library structure and prepare suggestions for your review"')
+            + audit_form + '</details>'
+        )
 
     if active:
         html += ('<form id="dedupe-form" action="/dedupe_playlist" method="post" hidden>'
@@ -676,6 +721,35 @@ def dashboard_settings(hub, nav):
         for u in users_list
     ) or '<p class="note">No user accounts added yet.</p>'
 
+    hr = v.get("health_report") or {}
+    checks = hr.get("checks") or [
+        {"name": "Rate Limit Guard", "status": "warn" if sp.GATE and sp.GATE.until > time.time() else "ok",
+         "detail": f"Cooldown until {hub.view.get('backup') or 'active'}" if (sp.GATE and sp.GATE.until > time.time()) else "Ready · No 429 cooldown"},
+        {"name": "Developer App", "status": "ok", "detail": f"Client ID …{v['client'][-6:]} · Callback {sp.REDIRECT}"},
+        {"name": "Provisioned Users & Accounts", "status": "ok", "detail": f"Users: {len(users_list)} · Multi-Account Pool: {len(v.get('pool') or [])}"},
+    ]
+    chk_html = "".join(
+        f'<div class="health-row"><span class="h-badge is-{esc(c["status"])}">{esc(c["status"].upper())}</span>'
+        f'<div><strong>{esc(c["name"])}</strong><small>{esc(c["detail"])}</small></div></div>'
+        for c in checks
+    )
+    errs = v.get("errors") or []
+    err_html = "".join(
+        f'<div class="err-row"><span class="h-badge is-error">{esc(e.get("source","err"))}</span>'
+        f'<div><strong>{esc(e.get("message",""))}</strong><small>{esc(e.get("time",""))}</small></div></div>'
+        for e in errs
+    ) or '<p class="note">No errors recorded since last restart.</p>'
+    html += (
+        '<section id="admin-health-panel"><h2>Admin · System Health, Spotify API &amp; Error Log</h2>'
+        + (f'<small>Last live probe: {esc(hr["checked_at"])}</small>' if hr.get("checked_at") else '<small>Run live check to probe Spotify API latency, Premium tier, and storage status.</small>')
+        + f'<div class="health-grid">{chk_html}</div>'
+        + f("admin/health_check", "Run Live API & System Health Check")
+        + '<h3>Recent Errors &amp; API Diagnostics</h3>'
+        + f'<div class="err-list">{err_html}</div>'
+        + (f("admin/clear_errors", "Clear error log", kind="sub") if errs else "")
+        + '</section>'
+    )
+
     html += ('<section><h2>Admin · Login Email &amp; Password</h2>'
              '<p>Set an Admin email (and optional custom Admin password) so Admin signs in with Email + Password on the login screen. Current Admin email: <b>'
              + esc(v.get("admin_email") or "Not set yet") + '</b>.</p>'
@@ -718,6 +792,7 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
     sp.GATE = sp.Gate(directory / "cooldown.json", store=store)
     hub = Hub(client, secret, directory, store=store)
     sessions, attempts, pending, confirms = {}, [], {}, {}
+    worker_ref = {"worker": None}
     @asynccontextmanager
     async def lifespan(app):
         import asyncio
@@ -731,6 +806,7 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
         cleanup = asyncio.create_task(prune())
         worker = Thread(target=hub.run, daemon=True)
         worker.start()
+        worker_ref["worker"] = worker
         try:
             yield
         finally:
@@ -1015,6 +1091,26 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
         elif path == "/rename_playlist":
             payload = {"side": data.get("side", "active"), "pid": data.get("pid", ""), "name": data.get("name", "")}
             error = hub.submit("rename_playlist", payload, data.get("revision", ""))
+        elif path == "/admin/health_check":
+            if role != "admin":
+                return message("Admin login required for health diagnostics.", 403)
+            w = worker_ref.get("worker")
+            await run_in_threadpool(hub.run_admin_health_check, origin, len(sessions), len(attempts), bool(w and w.is_alive()))
+            return go("/settings")
+        elif path == "/admin/clear_errors":
+            if role != "admin":
+                return message("Admin login required.", 403)
+            hub.clear_errors()
+            return go("/settings")
+        elif path == "/audit":
+            error = hub.submit("audit", None, data.get("revision", ""))
+        elif path == "/audit/apply":
+            payload = {
+                "ids": raw_qs.get("perm", []),
+                "mode": data.get("mode", "selected"),
+                "confirm_all": data.get("confirm_all") == "1",
+            }
+            error = hub.submit("audit_apply", payload, data.get("revision", ""))
         elif path == "/multi_sync":
             error = hub.submit("multi_sync", {"sources": raw_qs.get("sources", []), "target": data.get("target", "")}, data.get("revision", ""))
         elif path == "/pool/remove":

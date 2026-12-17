@@ -12,7 +12,7 @@ def stamp(epoch=None):
 
 
 def blank(client):
-    return {"client": client, "active": None, "next": None, "pool": [], "auto": False, "smart": True,
+    return {"client": client, "active": None, "next": None, "pool": [], "audit": [], "auto": False, "smart": True,
             "allow_generes": False, "include_playlists": False, "rules": "", "genre_summary": [], "recommendations": [],
             "search_results": [], "search_query": "", "insights": {},
             "prefix": "Mixport likes " + secrets.token_hex(12) + " / ", "genres": {},
@@ -63,8 +63,19 @@ class Hub:
         self.status = "Ready"
         self.progress = {"pct": 0, "phase": "Idle", "done": 0, "total": 0}
         self.live_feed = []
+        self.errors = []
+        self.health_report = {}
         self.due = time.time() + 3600
         self.expire()
+        self.publish()
+
+    def record_error(self, source, msg):
+        clean = str(msg or "Unexpected error")[:240]
+        self.errors = ([{"time": stamp(), "source": str(source)[:32], "message": clean}] + self.errors)[:15]
+        self.publish()
+
+    def clear_errors(self):
+        self.errors = []
         self.publish()
 
     def step(self, pct, phase, done=0, total=0):
@@ -83,6 +94,9 @@ class Hub:
         view["recommendations"] = d.get("recommendations") or []
         view["search_results"] = d.get("search_results") or []
         view["search_query"] = d.get("search_query") or ""
+        view["audit"] = d.get("audit") or []
+        view["errors"] = list(self.errors)
+        view["health_report"] = dict(self.health_report) if self.health_report else {}
         view["insights"] = d.get("insights") or {}
         view["incomplete"] = d.get("incomplete", False)
         view["preview"] = d.get("preview") or {}
@@ -141,7 +155,7 @@ class Hub:
                 if time.monotonic() < self.last_click + 15 and self.last_click:
                     return "Wait 15 seconds between manual jobs."
                 self.last_click = time.monotonic()
-            elif job in ("move", "create_playlist", "dedupe_playlist", "add_rec", "rename_playlist", "search_catalog", "remove_pool"):
+            elif job in ("move", "create_playlist", "dedupe_playlist", "add_rec", "rename_playlist", "search_catalog", "remove_pool", "audit", "audit_apply"):
                 if time.monotonic() < self.last_click + 2 and self.last_click:
                     return "Wait a moment before the next move."
                 self.last_click = time.monotonic()
@@ -167,12 +181,14 @@ class Hub:
                 self.step(5, "Starting…")
                 self.perform(job, arg)
             except (sp.SignInNeeded, sp.StopSync, sp.ApiError) as error:
+                self.record_error(job, error)
                 if job in ("sync", "enable", "transfer", "recover"):
                     self.data["auto"] = False
                     self.status = str(error) + " Automatic checks are off."
                 else:
                     self.status = str(error)
             except Exception:
+                self.record_error(job, "Unexpected internal error during task execution.")
                 if job in ("sync", "enable", "transfer", "recover"):
                     self.data["auto"] = False
                     self.status = "Check incomplete. Check connection, disk and API settings. Automatic checks are off."
@@ -183,6 +199,7 @@ class Hub:
                     if job != "erase":
                         self.save()
                 except Exception:
+                    self.record_error("storage", "Encrypted vault persistence failed.")
                     self.status = "Storage error. Check persistent disk or database permissions before continuing."
                 self.due = time.time() + 3600
                 self.step(0, "Idle")
@@ -617,6 +634,81 @@ class Hub:
                         dest["preview"] = sp.preview_library(t_api, t_profile)
                 except Exception:
                     pass
+        if job == "audit":
+            self.step(35, "Auditing library and generating suggestions…")
+            active_state = {**d, **(active or {})}
+            active_state["preview"] = d.get("preview") or {}
+            active_state["allow_generes"] = bool(d.get("allow_generes", False))
+            active_state["auto"] = bool(d.get("auto", False))
+            d["audit"] = sp.build_library_audit(active_state, dest)
+            self.status = f"Library review ready: {len(d['audit'])} suggested improvement(s)."
+            d["last"] = stamp()
+            return
+        if job == "audit_apply":
+            audit_items = list(d.get("audit") or [])
+            if not audit_items:
+                raise sp.StopSync("Scan library for suggestions first.")
+            mode = (arg or {}).get("mode", "selected")
+            if mode == "all":
+                if not (arg or {}).get("confirm_all"):
+                    raise sp.StopSync("Tick the confirmation box to grant permission for all changes together.")
+                chosen = audit_items
+            else:
+                want_ids = set((arg or {}).get("ids") or [])
+                chosen = [s for s in audit_items if s.get("id") in want_ids]
+            if not chosen:
+                raise sp.StopSync("Check the permission box on at least one suggestion before applying.")
+            applied_ids = set()
+            notes = []
+            for idx_c, item in enumerate(chosen, 1):
+                self.step(int((idx_c - 1) * 90 / len(chosen)) + 8, f"Applying {idx_c}/{len(chosen)}: {item.get('title', '')[:36]}…")
+                kind = item.get("kind")
+                side = item.get("side", "active")
+                tgt_state = dest if (side == "next" and dest) else d
+                tgt_acct = dest if (side == "next" and dest) else active
+                tgt_api, tgt_prof = self.open(tgt_acct)
+                if kind in ("create_generes", "categorize_genres"):
+                    tgt_state["allow_generes"] = True
+                    tgt_state["smart"] = True
+                    tgt_state["include_playlists"] = True
+                    tgt_state["auto"] = True
+                    c_cnt, l_cnt = sp.sync_genres(tgt_api, tgt_prof, tgt_state, self.save, live=self.push_live)
+                    notes.append(f"Organized {c_cnt} songs across {l_cnt} genre playlists")
+                elif kind == "rename_playlist":
+                    clean = sp.rename_playlist(tgt_api, tgt_prof, item["pid"], item["new_name"])
+                    notes.append(f"Renamed → {clean}")
+                elif kind == "dedupe_all":
+                    res = sp.remove_all_duplicates(tgt_api, tgt_prof, item["pid"])
+                    notes.append(f"Deduped {res['removed']} copy(s)")
+                elif kind == "move_missing":
+                    if not dest:
+                        raise sp.StopSync("Connect New account before moving missing items.")
+                    src_api, _ = self.open(active)
+                    dst_api, dst_prof = self.open(dest)
+                    moved_n = 0
+                    for u in item.get("uris") or []:
+                        r = sp.transfer_item(src_api, dst_api, dst_prof, "track", u, "__liked__")
+                        if not r.get("duplicate"):
+                            moved_n += 1
+                    for pid_m in item.get("pl_ids") or []:
+                        r = sp.transfer_item(src_api, dst_api, dst_prof, "playlist", pid_m)
+                        if not r.get("duplicate"):
+                            moved_n += 1
+                    notes.append(f"Moved {moved_n} missing items Old → New")
+                applied_ids.add(item["id"])
+            self.step(95, "Refreshing library views…")
+            try:
+                api_a, prof_a = self.open(active)
+                d["preview"] = sp.preview_library(api_a, prof_a)
+                if dest:
+                    api_n, prof_n = self.open(dest)
+                    dest["preview"] = sp.preview_library(api_n, prof_n)
+            except Exception as err:
+                self.record_error("audit_refresh", err)
+            d["audit"] = [s for s in audit_items if s.get("id") not in applied_ids]
+            self.status = f"Applied {len(applied_ids)} approved change(s): " + ("; ".join(notes) or "Done.")
+            d["last"] = stamp()
+            return
         elif job in ("snapshot", "merge"):
             snap = sp.scan(api, profile, d["prefix"], progress=self.step)
             if job == "snapshot":
@@ -637,6 +729,61 @@ class Hub:
                 sp.copy_playlist(api, plan, profile, "mix/"+active["id"], dests, d["merge"], self.save, additive=True)
                 self.status = f"Library mix updated from {len(songs)} unique track IDs. Manual changes are retained."
         d["last"] = stamp()
+
+    def run_admin_health_check(self, origin, sessions_count=0, attempts_count=0, worker_alive=True):
+        """Run safe Admin diagnostics across storage, server config, rate limits, and Spotify API connectivity."""
+        d = self.data
+        checks = []
+        # 1. Storage check
+        try:
+            t0 = time.monotonic()
+            ok_store = self.store.exists(self.key) if self.store is not None else self.path.exists()
+            ms = int((time.monotonic() - t0) * 1000)
+            backend = "MongoDB Atlas (encrypted vault)" if self.store is not None else f"Local file ({self.path.name})"
+            checks.append({"name": "Encrypted Storage", "status": "ok" if ok_store else "warn",
+                           "detail": f"{backend} · {'Reachable' if ok_store else 'Not saved yet'} ({ms} ms)"})
+        except Exception as err:
+            self.record_error("health_storage", err)
+            checks.append({"name": "Encrypted Storage", "status": "error", "detail": str(err)[:160]})
+
+        # 2. Spotify Rate Limit & Developer App Config
+        if sp.GATE and sp.GATE.until > time.time():
+            wait_s = int(sp.GATE.until - time.time())
+            checks.append({"name": "Spotify Rate Limit (429)", "status": "warn",
+                           "detail": f"Cooldown active for {wait_s}s until {stamp(sp.GATE.until)}"})
+        else:
+            checks.append({"name": "Spotify Rate Limit (429)", "status": "ok", "detail": "No cooldown active · API ready"})
+        checks.append({"name": "Developer App & Origin", "status": "ok" if origin.startswith("https://") else "warn",
+                       "detail": f"Client ID …{d.get('client','')[-6:]} · Origin {origin} · Callback {sp.REDIRECT}"})
+
+        # 3. Live Spotify API Account Health (Old + New)
+        for label, acct in (("Old Account API", d.get("active")), ("New Account API", d.get("next"))):
+            if not acct:
+                checks.append({"name": label, "status": "warn", "detail": "Not connected"})
+                continue
+            try:
+                t1 = time.monotonic()
+                api, prof = self.open(acct)
+                ms = int((time.monotonic() - t1) * 1000)
+                tier = (prof.get("product") or "unknown").capitalize()
+                checks.append({"name": label, "status": "ok",
+                               "detail": f"Connected ({acct['label']}) · Tier: {tier} · {ms} ms"})
+            except Exception as err:
+                self.record_error(label, err)
+                checks.append({"name": label, "status": "error", "detail": str(err)[:180]})
+
+        # 4. Worker, Auto-Scheduler & Security Sessions
+        next_due = max(0, int(self.due - time.time()))
+        checks.append({"name": "Background Worker & Scheduler",
+                       "status": "ok" if worker_alive else "error",
+                       "detail": f"Worker {'running' if worker_alive else 'stopped'} · Auto-check {'on' if (d.get('auto') or (d.get('next') or {}).get('auto')) else 'paused'} (next cycle ~{next_due // 60}m)"})
+        checks.append({"name": "Sessions & Auth Guard",
+                       "status": "warn" if attempts_count >= 4 else "ok",
+                       "detail": f"Active sessions: {sessions_count} · Provisioned users: {len(d.get('users') or {})} · Recent failed logins (5m): {attempts_count}"})
+
+        self.health_report = {"checked_at": stamp(), "checks": checks}
+        self.publish()
+        return self.health_report
 
     def player_snapshot(self, side="active"):
         d = self.data

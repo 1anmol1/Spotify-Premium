@@ -1268,3 +1268,127 @@ def search_catalog(api, query):
     return out
 
 
+def build_library_audit(active_state, dest_state=None):
+    """Inspect connected library previews for missing Generes folder, genre moves, legacy names, duplicates, and cross-account sync gaps."""
+    suggestions = []
+    sides = [("active", "Old account", active_state)]
+    if dest_state and dest_state.get("id"):
+        sides.append(("next", "New account", dest_state))
+
+    for side_key, side_label, st in sides:
+        if not st:
+            continue
+        prev = st.get("preview") or {}
+        pls = prev.get("playlists") or []
+        liked = prev.get("liked") or prev.get("tracks") or []
+        genre_pls = [p for p in pls if (p.get("name") or "").startswith(("Generes · ", "Liked · "))]
+
+        # 1. Missing Generes folder permission prompt
+        if not genre_pls and not st.get("allow_generes"):
+            suggestions.append({
+                "id": f"create_generes:{side_key}",
+                "kind": "create_generes",
+                "severity": "genre",
+                "side": side_key,
+                "title": f"Create Generes folder for {side_label}",
+                "detail": f"No Generes folder exists in {side_label}. Grant permission to create Generes playlists and sort your songs by genre.",
+                "examples": [t.get("name", "") for t in liked[:3] if t.get("name")],
+            })
+
+        # 2. Matchable songs needing genre sorting or missing genre playlists inside Generes
+        existing_genres = {
+            (p.get("name") or "").split(" · ", 1)[1].strip().casefold()
+            for p in pls if " · " in (p.get("name") or "") and (p.get("name") or "").startswith(("Generes · ", "Liked · "))
+        }
+        unsorted_moves = []
+        missing_genres = set()
+        for t in liked:
+            artists = [a.strip().casefold() for a in (t.get("artists") or t.get("artist") or "").split(",") if a.strip()]
+            gset = classify_builtin(artists, t.get("name", ""))
+            for g in sorted(gset):
+                if g.casefold() not in existing_genres:
+                    missing_genres.add(g)
+                    unsorted_moves.append(f"{t.get('name', '')} → {g}")
+        if unsorted_moves or (liked and not st.get("auto") and genre_pls):
+            suggestions.append({
+                "id": f"categorize_genres:{side_key}",
+                "kind": "categorize_genres",
+                "severity": "genre",
+                "side": side_key,
+                "title": f"Sort {len(unsorted_moves) or len(liked)} song(s) into Generes playlists ({side_label})",
+                "detail": ("Missing genre playlist(s) in folder: " + ", ".join(sorted(missing_genres)) + ". " if missing_genres else "")
+                          + "Categorize Liked Songs and existing playlists cleanly into Generes.",
+                "examples": unsorted_moves[:4],
+            })
+
+        # 3. Legacy 'Liked · Genre' playlists -> migrate to 'Generes · Genre'
+        for p in pls:
+            pname = (p.get("name") or "").strip()
+            if p.get("owned") and pname.startswith("Liked · "):
+                clean_g = pname.split(" · ", 1)[1].strip() or "Unclassified"
+                new_name = f"Generes · {clean_g}"[:100]
+                suggestions.append({
+                    "id": f"rename_generes:{side_key}:{p['id']}",
+                    "kind": "rename_playlist",
+                    "severity": "cleanup",
+                    "side": side_key,
+                    "pid": p["id"],
+                    "new_name": new_name,
+                    "title": f"Move legacy '{pname}' into '{new_name}' ({side_label})",
+                    "detail": "Aligns playlist naming under the Generes folder structure.",
+                    "examples": [f"{pname} → {new_name}"],
+                })
+
+        # 4. Exact, similar, or different-user duplicate cleanups inside owned playlists
+        for p in pls:
+            dup_cnt = int(p.get("dup_count") or 0)
+            if not p.get("owned") or dup_cnt <= 0:
+                continue
+            diff_users = p.get("diff_user_names") or []
+            dup_tracks = [t.get("name", "") for t in (p.get("tracks") or []) if t.get("duplicate") and t.get("name")]
+            who = (f"Added by different users ({', '.join(diff_users)}). " if diff_users else "")
+            suggestions.append({
+                "id": f"dedupe:{side_key}:{p['id']}",
+                "kind": "dedupe_all",
+                "severity": "issue" if diff_users else "cleanup",
+                "side": side_key,
+                "pid": p["id"],
+                "title": f"Remove {dup_cnt} duplicate/similar song(s) in '{p.get('name', 'Playlist')}' ({side_label})",
+                "detail": who + "Keeps one copy of each exact or similar song and removes extras cleanly.",
+                "examples": dup_tracks[:4],
+            })
+
+    # 5. Cross-account missing songs & playlists (Old -> New)
+    if dest_state and dest_state.get("id"):
+        old_prev = active_state.get("preview") or {}
+        new_prev = dest_state.get("preview") or {}
+        new_liked_uris = {t.get("uri") for t in (new_prev.get("liked") or new_prev.get("tracks") or []) if t.get("uri")}
+        new_liked_sigs = {(_normalize_song_title(t.get("name")), (t.get("artist") or "").casefold())
+                          for t in (new_prev.get("liked") or new_prev.get("tracks") or [])}
+        missing_tracks = []
+        for t in (old_prev.get("liked") or old_prev.get("tracks") or []):
+            uri = t.get("uri")
+            sig = (_normalize_song_title(t.get("name")), (t.get("artist") or "").casefold())
+            if uri and uri not in new_liked_uris and sig not in new_liked_sigs:
+                missing_tracks.append(t)
+        new_pl_names = {(p.get("name") or "").strip().casefold() for p in (new_prev.get("playlists") or [])}
+        missing_pls = [
+            p for p in (old_prev.get("playlists") or [])
+            if p.get("owned") and (p.get("name") or "").strip().casefold() not in new_pl_names
+        ]
+        if missing_tracks or missing_pls:
+            examples = [f"Song: {t.get('name', '')}" for t in missing_tracks[:2]] + [f"Playlist: {p.get('name', '')}" for p in missing_pls[:2]]
+            suggestions.append({
+                "id": "move_missing:active_to_next",
+                "kind": "move_missing",
+                "severity": "move",
+                "side": "active",
+                "uris": [t["uri"] for t in missing_tracks if t.get("uri")][:25],
+                "pl_ids": [p["id"] for p in missing_pls if p.get("id")][:10],
+                "title": f"Move {len(missing_tracks)} song(s) & {len(missing_pls)} playlist(s) Old → New",
+                "detail": "Items found in Old account that are missing in New account (copied without duplicates).",
+                "examples": examples,
+            })
+    return suggestions
+
+

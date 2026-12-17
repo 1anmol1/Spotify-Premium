@@ -447,6 +447,40 @@ button:disabled { opacity: .55; cursor: wait; transform: none; }
 .pool-chk span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pool-target-lbl { display: block; margin: 10px 0 8px; }
 .pool-remove { width: auto; flex-shrink: 0; }
+.generes-ask { padding: 8px; background: #141c16; border-color: #274a34; }
+.ask-head { display: flex; align-items: center; gap: 8px; }
+.ask-form { margin-top: 6px; }
+.ask-form .chk { font-size: 12px; margin: 4px 0 6px; }
+.spotify-shell.is-collapsed-left .pane-active .generes-ask .ask-form,
+.spotify-shell.is-collapsed-right .pane-next .generes-ask .ask-form { display: none !important; }
+.spotify-shell.is-collapsed-left .pane-active .generes-ask .ask-head,
+.spotify-shell.is-collapsed-right .pane-next .generes-ask .ask-head { justify-content: center; }
+
+.audit-list, .health-grid, .err-list { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
+.audit-card {
+  padding: 12px; border-radius: 10px; background: var(--card2); border: 1px solid var(--line);
+}
+.audit-card.sev-issue { border-color: #7d3629; background: #261816; }
+.audit-card.sev-genre { border-color: #274a34; }
+.audit-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.audit-sev, .h-badge {
+  font-size: 10px; font-weight: 800; padding: 2px 7px; border-radius: 999px; letter-spacing: .6px;
+  text-transform: uppercase; background: #262626; color: var(--muted); border: 1px solid #3c3c3c; flex-shrink: 0;
+}
+.h-badge.is-ok { background: #14331f; color: var(--green-hi); border-color: #2b6b40; }
+.h-badge.is-warn { background: #3b2a0e; color: #ffbe5c; border-color: #8c5e16; }
+.h-badge.is-error { background: #3b1419; color: #ff7a85; border-color: #8f2631; }
+.audit-ex { font-size: 12px; color: var(--green-hi); margin: 4px 0 6px; }
+.audit-perm { margin: 6px 0 0; font-size: 13px; font-weight: 600; }
+.audit-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.audit-all-box {
+  padding: 10px; border-radius: 10px; background: #161616; border: 1px dashed #3a3a3a;
+}
+.health-row, .err-row {
+  display: flex; align-items: center; gap: 10px; padding: 8px 10px;
+  background: var(--card2); border: 1px solid var(--line); border-radius: 10px;
+}
+.health-row strong, .err-row strong { display: block; font-size: 13px; }
 .track-row.is-dup { background: #29181b; }
 .empty-cell { text-align: center; color: var(--muted); padding: 16px 8px; }
 .mini-move, .mini-dedupe, .mini-play, .mini-queue {

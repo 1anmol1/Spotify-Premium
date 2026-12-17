@@ -592,6 +592,60 @@ class Tests(unittest.TestCase):
             self.assertIn("cs-dup-banner", home.text)
             self.assertIn("cs-dedupe-all", home.text)
             self.assertIn("pool-select-all", home.text)
+            self.assertIn("ai-audit-panel", home.text)
+
+    def test_generes_ask_audit_permissions_and_admin_health(self):
+        # Fresh hub with no Generes folder & no allow_generes -> UI asks user permission cleanly
+        base = "https://example.test"
+        website = app.build(self.client, base, self.passwd, self.key, self.root)
+        website.state.hub.open = self.h.open
+        self.h.perform("audit")
+        self.h.publish()
+        website.state.hub.data = self.h.data
+        website.state.hub.publish()
+        self.assertTrue(any(s["kind"] == "create_generes" for s in self.h.data["audit"]))
+
+        with TestClient(website, base_url=base, headers={"Origin": base}) as admin_c:
+            home = admin_c.post("/login", data={"password": self.passwd})
+            self.assertIn("generes-ask", home.text)
+            self.assertIn("Create Generes folder?", home.text)
+            self.assertIn("Grant permission", home.text)
+
+            # Without checking confirm_all or individual perms -> StopSync error recorded cleanly
+            with self.assertRaises(s.StopSync):
+                self.h.perform("audit_apply", {"mode": "all", "confirm_all": False})
+
+            # Apply all approved audit items together -> creates Generes playlists cleanly
+            self.h.perform("audit_apply", {"mode": "all", "confirm_all": True})
+            self.assertTrue(self.h.data["allow_generes"])
+            self.assertTrue(any(p["name"].startswith("Generes ·") for p in self.old.playlists.values()))
+
+            # Admin live health check + error log + clear errors
+            nonce = re.search('name="nonce" value="([^"]+)"', home.text)[1]
+            hc = admin_c.post("/admin/health_check", data={"nonce": nonce})
+            self.assertEqual(hc.status_code, 200)
+            self.assertIn("admin-health-panel", hc.text)
+            self.assertIn("Old Account API", hc.text)
+            self.assertIn("Premium", hc.text)
+
+            website.state.hub.record_error("spotify", "Simulated 403 warning")
+            s_page = admin_c.get("/settings")
+            self.assertIn("Simulated 403 warning", s_page.text)
+            clr = admin_c.post("/admin/clear_errors", data={"nonce": nonce})
+            self.assertEqual(clr.status_code, 200)
+            self.assertNotIn("Simulated 403 warning", clr.text)
+
+            # Standard non-admin user gets 403 on admin health/clear endpoints
+            admin_c.post("/admin/users/add", data={"nonce": nonce, "email": "std@example.com", "user_password": "UserPass123!", "revision": website.state.hub.view["rev"]})
+            for _ in range(50):
+                if "std@example.com" in website.state.hub.view["users"]:
+                    break
+                time.sleep(.02)
+            with TestClient(website, base_url=base, headers={"Origin": base}) as u_c:
+                u_home = u_c.post("/login", data={"email": "std@example.com", "password": "UserPass123!"})
+                u_nonce = re.search('name="nonce" value="([^"]+)"', u_home.text)[1]
+                self.assertEqual(u_c.post("/admin/health_check", data={"nonce": u_nonce}).status_code, 403)
+                self.assertEqual(u_c.post("/admin/clear_errors", data={"nonce": u_nonce}).status_code, 403)
 
 
 if __name__=="__main__":
