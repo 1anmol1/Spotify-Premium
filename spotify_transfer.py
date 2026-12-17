@@ -228,38 +228,71 @@ def cover_url(obj):
     return ""
 
 
-def preview_library(api, profile, limit=12):
-    """Fetch lightweight cover art and counts for dashboard display."""
+def format_duration(ms):
+    sec = max(0, int((ms or 0) // 1000))
+    return f"{sec // 60}:{sec % 60:02d}"
+
+
+def track_card(song, added_at=""):
+    uri = item_uri(song, ["track", "episode"])
+    if not uri:
+        return None
+    artists = [((a or {}).get("name") or "").strip() for a in (song.get("artists") or []) if (a or {}).get("name")]
+    if not artists and (song.get("show") or {}).get("name"):
+        artists = [song["show"]["name"]]
+    album = (song.get("album") or song.get("show") or {})
+    return {
+        "uri": uri,
+        "name": (song.get("name") or "Track")[:80],
+        "artists": ", ".join(artists)[:90] or "Unknown artist",
+        "artist": (artists[0] if artists else "Unknown artist")[:60],
+        "album": (album.get("name") or "")[:60],
+        "cover": cover_url(album) or cover_url(song),
+        "added_at": (added_at or "")[:10],
+        "duration": format_duration(song.get("duration_ms")),
+    }
+
+
+def preview_library(api, profile, limit=25, playlist_items=10):
+    """Fetch lightweight cover art, counts, and playlist tracks for dashboard display."""
     playlists = []
     res_p = api.call("GET", f"/me/playlists?limit={limit}") or {}
+    loaded = 0
     for p in res_p.get("items") or []:
         if not p or not p.get("id"):
             continue
-        owner_id = (p.get("owner") or {}).get("id", "")
+        owner = p.get("owner") or {}
+        owner_id = owner.get("id", "")
         meta = p.get("items") or p.get("tracks") or {}
+        pl_tracks = []
+        if loaded < playlist_items and owner_id != "spotify":
+            loaded += 1
+            try:
+                rows = api.call("GET", f"/playlists/{p['id']}/items?limit=25&additional_types=track,episode") or {}
+                for row in rows.get("items") or []:
+                    card = track_card(entry(row), row.get("added_at", ""))
+                    if card:
+                        pl_tracks.append(card)
+            except Exception:
+                pass
         playlists.append({
             "id": p["id"],
+            "uri": p.get("uri") or ("spotify:playlist:" + p["id"]),
             "name": (p.get("name") or "Playlist")[:60],
             "cover": cover_url(p),
             "owned": owner_id == profile["id"],
-            "count": meta.get("total") if isinstance(meta, dict) else None,
+            "owner_name": (owner.get("display_name") or owner_id or "Spotify")[:40],
+            "count": meta.get("total") if isinstance(meta, dict) else len(pl_tracks),
+            "tracks": pl_tracks,
         })
     tracks = []
     res_t = api.call("GET", f"/me/tracks?limit={limit}") or {}
     for row in res_t.get("items") or []:
-        song = (row or {}).get("track") or {}
-        uri = item_uri(song, ["track"])
-        if not uri:
-            continue
-        artists = [((a or {}).get("name") or "").strip() for a in (song.get("artists") or []) if (a or {}).get("name")]
-        tracks.append({
-            "uri": uri,
-            "name": (song.get("name") or "Track")[:60],
-            "artist": (artists[0] if artists else "Unknown artist")[:60],
-            "cover": cover_url(song.get("album")),
-        })
+        card = track_card((row or {}).get("track") or {}, (row or {}).get("added_at", ""))
+        if card:
+            tracks.append(card)
     likes_total = res_t.get("total") if isinstance(res_t.get("total"), int) else len(tracks)
-    return {"playlists": playlists, "tracks": tracks, "likes_total": likes_total}
+    return {"playlists": playlists, "tracks": tracks, "liked": tracks, "likes_total": likes_total}
 
 
 def batches(items, size):
@@ -387,6 +420,140 @@ def copy_playlist(api, p, profile, source, destinations, mapping, commit, additi
 
 
 
+BUILTIN_GENRES = {
+    "Bollywood": {
+        "arijit singh", "shreya ghoshal", "badshah", "pritam", "sachin-jigar", "shashwat sachdev",
+        "vishal-shekhar", "atif aslam", "sunidhi chauhan", "sonu nigam", "neha kakkar", "armaan malik",
+        "jubin nautiyal", "amit trivedi", "a.r. rahman", "darshan raval", "tanishk bagchi",
+        "vishal mishra", "sachet-parampara", "mithoon", "b praak", "yo yo honey singh", "honey singh",
+        "king", "aditya rikhari", "sharvi yadav", "hiten", "madhubanti bagchi", "kk", "mohit chauhan",
+        "shaan", "udit narayan", "alka yagnik", "kumar sanu", "tulsi kumar", "asees kaur",
+    },
+    "Punjabi": {
+        "diljit dosanjh", "karan aujla", "ap dhillon", "sidhu moose wala", "shubh", "gurdas maan",
+        "harrdy sandhu", "guru randhawa", "ammy virk", "gippy grewal", "parmish verma",
+        "garry sandhu", "babbu maan", "gurinder gill", "talwiinder",
+    },
+    "Hip Hop": {
+        "divine", "eminem", "drake", "kendrick lamar", "travis scott", "kanye west", "j. cole",
+        "future", "metro boomin", "21 savage", "kr$na", "seedhe maut", "raftaar", "ikka",
+        "mc stan", "emiway bantai", "lil baby", "post malone", "50 cent", "snoop dogg", "ice cube",
+    },
+    "Pop": {
+        "taylor swift", "justin bieber", "the weeknd", "dua lipa", "ariana grande", "billie eilish",
+        "ed sheeran", "bruno mars", "harry styles", "olivia rodrigo", "sabrina carpenter",
+        "katy perry", "rihanna", "shawn mendes", "boney m.", "sia", "adele", "charlie puth",
+        "lady gaga", "selena gomez", "camila cabello", "katseye",
+    },
+    "Phonk / Electronic": {
+        "tokyophile", "kordhell", "dvrst", "interworld", "alan walker", "marshmello",
+        "calvin harris", "david guetta", "avicii", "martin garrix", "kygo", "zedd",
+        "skrillex", "fred again..", "daft punk", "the chainsmokers",
+    },
+    "Indie": {
+        "prateek kuhad", "anuv jain", "the local train", "when chai met toast", "ritviz",
+        "zaeden", "tame impala", "arctic monkeys", "cigarettes after sex", "mitski", "phoebe bridgers",
+    },
+    "Rock": {
+        "coldplay", "imagine dragons", "linkin park", "queen", "nirvana", "metallica",
+        "ac/dc", "green day", "foo fighters", "radiohead", "onerepublic", "the beatles",
+    },
+    "R&B": {
+        "sza", "frank ocean", "khalid", "daniel caesar", "h.e.r.", "brent faiyaz",
+        "summer walker", "bryson tiller", "the kid laroi", "doja cat",
+    },
+}
+_ARTIST_TO_GENRE = {}
+for _genre, _artists in BUILTIN_GENRES.items():
+    for _artist in _artists:
+        _ARTIST_TO_GENRE.setdefault(_artist, set()).add(_genre)
+
+
+def classify_builtin(artist_names, title=""):
+    matched = set()
+    for name in artist_names:
+        matched.update(_ARTIST_TO_GENRE.get(name, ()))
+    if not matched and title:
+        low = title.casefold()
+        if any(k in low for k in ("montagem", "phonk", "ritmado", "slowed", "sped up")):
+            matched.add("Phonk / Electronic")
+        elif "lofi" in low or "lo-fi" in low:
+            matched.add("Lo-fi")
+    return matched
+
+
+def create_playlist_unique(api, profile, name):
+    """Create a private playlist only if no owned playlist with the same name exists."""
+    clean = (name or "").strip()[:100]
+    if not clean:
+        raise StopSync("Enter a playlist name.")
+    norm = clean.casefold()
+    for p in pages(api, "/me/playlists?limit=50"):
+        if p and (p.get("owner") or {}).get("id") == profile["id"] and (p.get("name") or "").strip().casefold() == norm:
+            return p, False
+    created = api.call("POST", "/me/playlists", {"name": clean, "description": "Created in Mixport", "public": False})
+    return created, True
+
+
+def transfer_item(src_api, dst_api, dst_profile, kind, item_id, target_pid=None):
+    """Copy a single track or playlist without creating duplicate playlists or songs."""
+    if kind == "track":
+        uri = item_id if item_id.startswith("spotify:") else f"spotify:track:{item_id}"
+        if not item_uri({"uri": uri}, ["track", "episode"]):
+            raise StopSync("Unsupported item URI.")
+        if not target_pid or target_pid == "__liked__":
+            flags = dst_api.call("GET", "/me/library/contains?" + urlencode({"uris": uri}))
+            if isinstance(flags, list) and flags and flags[0] is True:
+                return {"duplicate": True, "added": 0, "target": "__liked__", "message": "Already in Liked Songs — duplicate skipped."}
+            dst_api.call("PUT", "/me/library?" + urlencode({"uris": uri}))
+            verify = dst_api.call("GET", "/me/library/contains?" + urlencode({"uris": uri}))
+            if not isinstance(verify, list) or not verify or verify[0] is not True:
+                raise StopSync("Could not verify saved track on destination.")
+            return {"duplicate": False, "added": 1, "target": "__liked__", "message": "Transferred song to Liked Songs."}
+        target = dst_api.call("GET", f"/playlists/{target_pid}?fields=id,name,owner(id)")
+        if (target.get("owner") or {}).get("id") != dst_profile["id"]:
+            raise StopSync("Select a playlist owned by the destination account.")
+        current = [entry(row).get("uri") for row in playlist_rows(dst_api, target_pid)]
+        if uri in current:
+            return {"duplicate": True, "added": 0, "target": target_pid, "message": f"Already in {target.get('name', 'playlist')} — duplicate skipped."}
+        dst_api.call("POST", f"/playlists/{target_pid}/items", {"uris": [uri]})
+        return {"duplicate": False, "added": 1, "target": target_pid, "message": f"Added song to {target.get('name', 'playlist')}."}
+
+    if kind == "playlist":
+        src_pl = src_api.call("GET", f"/playlists/{item_id}?fields=id,name,description,owner(id)")
+        src_name = (src_pl.get("name") or "Playlist").strip()[:100]
+        src_uris = []
+        seen_src = set()
+        for row in playlist_rows(src_api, item_id):
+            uri = item_uri(entry(row), ["track", "episode"])
+            if uri and uri not in seen_src and not row.get("is_local"):
+                seen_src.add(uri)
+                src_uris.append(uri)
+        norm = src_name.casefold()
+        dests = [p for p in pages(dst_api, "/me/playlists?limit=50") if p and (p.get("owner") or {}).get("id") == dst_profile["id"]]
+        match = next((p for p in dests if (p.get("name") or "").strip().casefold() == norm), None)
+        if match:
+            pid = match["id"]
+            existing = set(entry(row).get("uri") for row in playlist_rows(dst_api, pid) if entry(row).get("uri"))
+            missing = [u for u in src_uris if u not in existing]
+            if not missing:
+                return {"duplicate": True, "added": 0, "pid": pid, "name": src_name,
+                        "message": f"Playlist '{src_name}' and all songs already exist — duplicates skipped."}
+            for group in batches(missing, 100):
+                dst_api.call("POST", f"/playlists/{pid}/items", {"uris": group})
+            return {"duplicate": False, "added": len(missing), "pid": pid, "name": src_name,
+                    "message": f"Merged {len(missing)} new songs into existing '{src_name}' (duplicates skipped)."}
+        created = dst_api.call("POST", "/me/playlists", {
+            "name": src_name, "description": src_pl.get("description") or "", "public": False
+        })
+        pid = created["id"]
+        for group in batches(src_uris, 100):
+            dst_api.call("POST", f"/playlists/{pid}/items", {"uris": group})
+        return {"duplicate": False, "added": len(src_uris), "pid": pid, "name": src_name,
+                "message": f"Transferred playlist '{src_name}' ({len(src_uris)} songs)."}
+    raise StopSync("Unsupported transfer item.")
+
+
 def parse_rules(text):
     mapping = {}
     for line in text.splitlines():
@@ -403,10 +570,11 @@ def parse_rules(text):
 
 
 def sync_genres(api, profile, state, commit, progress=None):
-    """Match explicit user rules only. Never send Spotify data to a model."""
+    """Match user rules + deterministic local genre map. Never send Spotify data to a model."""
     prefix = state["prefix"]
     registry = state.setdefault("genres", {})
-    rules = parse_rules(state["rules"])
+    rules = parse_rules(state.get("rules", ""))
+    smart = bool(state.get("smart", False))
     tracks = {}
     groups = {}
     track_previews = []
@@ -419,17 +587,16 @@ def sync_genres(api, profile, state, commit, progress=None):
             raise StopSync("An unavailable like prevented a complete read. Managed lists left alone.")
         labels = set()
         artists = song.get("artists") or []
-        for artist in artists:
-            labels.update(rules.get((artist or {}).get("name", "").strip().casefold(), ()))
+        artist_names = [(artist or {}).get("name", "").strip().casefold() for artist in artists if (artist or {}).get("name")]
+        for name in artist_names:
+            labels.update(rules.get(name, ()))
+        if not labels and smart:
+            labels.update(classify_builtin(artist_names, song.get("name", "")))
         tracks[uri] = labels
-        if len(track_previews) < 12:
-            first_artist = ((artists[0] if artists else {}) or {}).get("name", "")
-            track_previews.append({
-                "uri": uri,
-                "name": (song.get("name") or "Track")[:60],
-                "artist": (first_artist or "Unknown artist")[:60],
-                "cover": cover_url(song.get("album")),
-            })
+        if len(track_previews) < 25:
+            card = track_card(song, (row or {}).get("added_at", ""))
+            if card:
+                track_previews.append(card)
     for uri, labels in tracks.items():
         for label in sorted(labels or {""}):
             groups.setdefault(label, []).append(uri)
@@ -445,16 +612,21 @@ def sync_genres(api, profile, state, commit, progress=None):
     if progress:
         progress(45, "Checking managed playlists…")
     all_playlists = [p for p in pages(api, "/me/playlists?limit=50") if p and p.get("id")]
+    old_pl_tracks = {pl.get("id"): pl.get("tracks", []) for pl in (state.get("preview") or {}).get("playlists") or []}
     state["preview"] = {
         "playlists": [{
             "id": p["id"],
+            "uri": p.get("uri") or ("spotify:playlist:" + p["id"]),
             "name": (p.get("name") or "Playlist")[:60],
             "cover": cover_url(p),
             "owned": (p.get("owner") or {}).get("id") == profile["id"],
+            "owner_name": ((p.get("owner") or {}).get("display_name") or (p.get("owner") or {}).get("id") or "Spotify")[:40],
             "count": ((p.get("items") or p.get("tracks") or {}).get("total")
                       if isinstance(p.get("items") or p.get("tracks"), dict) else None),
-        } for p in all_playlists[:12]],
+            "tracks": old_pl_tracks.get(p["id"], []),
+        } for p in all_playlists[:20]],
         "tracks": track_previews,
+        "liked": track_previews,
         "likes_total": len(tracks),
     }
     playlists = {p["id"]: p for p in all_playlists

@@ -62,79 +62,105 @@ if (document.querySelector("#busy")) {
   }, 1200);
 }
 
-const sourceCard = document.querySelector("#source-card");
-const dropTarget = document.querySelector("#drop-target");
-const transferForm = document.querySelector("#transfer-form");
-if (sourceCard && dropTarget && transferForm) {
-  const launchTransfer = () => {
-    if (!navigator.onLine) return;
-    const bridge = document.querySelector(".bridge");
-    if (bridge) bridge.className = "bridge is-flowing";
-    transferForm.requestSubmit ? transferForm.requestSubmit() : transferForm.submit();
-  };
-  sourceCard.addEventListener("dragstart", event => {
-    sourceCard.classList.add("is-dragging");
-    event.dataTransfer.setData("text/plain", "transfer");
-  });
-  sourceCard.addEventListener("dragend", () => {
-    sourceCard.classList.remove("is-dragging");
-    dropTarget.classList.remove("is-over");
-  });
-  dropTarget.addEventListener("dragover", event => {
-    event.preventDefault();
-    dropTarget.classList.add("is-over");
-  });
-  dropTarget.addEventListener("dragleave", () => dropTarget.classList.remove("is-over"));
-  dropTarget.addEventListener("drop", event => {
-    event.preventDefault();
-    dropTarget.classList.remove("is-over");
-    if (event.dataTransfer.getData("text/plain") === "transfer") launchTransfer();
-  });
-}
-
-const rulesBox = document.querySelector("#rules-box");
-let selectedArtist = "";
-function addRule(genre, artist) {
-  if (!rulesBox || !genre || !artist) return;
-  const entry = `${genre.trim()} = ${artist.trim()}`;
-  const lines = rulesBox.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-  if (!lines.some(line => line.toLowerCase() === entry.toLowerCase())) {
-    lines.push(entry);
-    rulesBox.value = lines.join("\n");
-  }
-  rulesBox.focus();
-}
-document.querySelectorAll(".track-card").forEach(card => {
-  const artist = card.dataset.artist || "";
-  card.addEventListener("dragstart", event => {
-    event.dataTransfer.setData("text/artist", artist);
-  });
-  card.addEventListener("click", () => {
-    document.querySelectorAll(".track-card.is-selected").forEach(c => c.classList.remove("is-selected"));
-    card.classList.add("is-selected");
-    selectedArtist = artist;
+// Toggle + Create playlist box
+document.querySelectorAll(".toggle-create").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const box = document.querySelector(`[data-create-box="${btn.dataset.side}"]`);
+    if (box) {
+      box.hidden = !box.hidden;
+      const inp = box.querySelector('input[name="name"]');
+      if (!box.hidden && inp) inp.focus();
+    }
   });
 });
-document.querySelectorAll(".genre-chip").forEach(chip => {
-  const pickGenre = artist => {
-    let genre = chip.dataset.genre;
-    if (genre === "__new__") {
-      genre = window.prompt("Enter a playlist genre label (e.g. Chill, Punjabi):") || "";
-    }
-    if (genre.trim()) addRule(genre, artist);
-  };
-  chip.addEventListener("dragover", event => {
-    event.preventDefault();
-    chip.classList.add("is-over");
+
+// Switch active playlist inside each canvas
+document.querySelectorAll(".pl-row[data-select]").forEach(row => {
+  row.addEventListener("click", event => {
+    if (event.target.closest("button")) return;
+    const side = row.dataset.side;
+    const listId = row.dataset.select;
+    const canvas = document.querySelector(`[data-canvas="${side}"]`);
+    if (!canvas) return;
+    canvas.querySelectorAll(".pl-row").forEach(r => r.classList.remove("is-selected"));
+    row.classList.add("is-selected");
+    canvas.querySelectorAll("tbody.track-group").forEach(tb => {
+      tb.hidden = tb.dataset.listId !== listId;
+    });
   });
-  chip.addEventListener("dragleave", () => chip.classList.remove("is-over"));
-  chip.addEventListener("drop", event => {
-    event.preventDefault();
-    chip.classList.remove("is-over");
-    const artist = event.dataTransfer.getData("text/artist") || selectedArtist;
-    if (artist) pickGenre(artist);
+});
+
+// Client-side search per canvas
+document.querySelectorAll(".canvas-search").forEach(input => {
+  input.addEventListener("input", () => {
+    const q = input.value.trim().toLowerCase();
+    const canvas = document.querySelector(`[data-canvas="${input.dataset.side}"]`);
+    if (!canvas) return;
+    canvas.querySelectorAll(".pl-row[data-search]").forEach(row => {
+      row.hidden = Boolean(q) && !row.dataset.search.includes(q);
+    });
+    canvas.querySelectorAll("tr.track-row[data-search]").forEach(tr => {
+      tr.hidden = Boolean(q) && !tr.dataset.search.includes(q);
+    });
   });
-  chip.addEventListener("click", () => {
-    if (selectedArtist) pickGenre(selectedArtist);
+});
+
+// Bidirectional Drag & Drop + 1-tap Move between Old <-> New canvases
+const moveForm = document.querySelector("#move-form");
+function submitMove(srcSide, kind, id, targetPid) {
+  if (!moveForm || !navigator.onLine || !kind || !id) return;
+  const direction = srcSide === "next" ? "reverse" : "forward";
+  moveForm.querySelector('[name="direction"]').value = direction;
+  moveForm.querySelector('[name="kind"]').value = kind;
+  moveForm.querySelector('[name="id"]').value = id;
+  moveForm.querySelector('[name="target"]').value = targetPid || "__liked__";
+  const bridge = document.querySelector(".bridge");
+  if (bridge) bridge.className = "bridge is-flowing";
+  moveForm.requestSubmit ? moveForm.requestSubmit() : moveForm.submit();
+}
+
+let dragData = null;
+document.querySelectorAll('[draggable="true"][data-kind]').forEach(el => {
+  el.addEventListener("dragstart", event => {
+    dragData = { side: el.dataset.side, kind: el.dataset.kind, id: el.dataset.id };
+    el.classList.add("is-dragging");
+    event.dataTransfer.setData("text/plain", JSON.stringify(dragData));
+  });
+  el.addEventListener("dragend", () => {
+    el.classList.remove("is-dragging");
+    dragData = null;
+    document.querySelectorAll(".is-over").forEach(x => x.classList.remove("is-over"));
+  });
+});
+
+document.querySelectorAll("[data-drop-side]").forEach(zone => {
+  zone.addEventListener("dragover", event => {
+    if (!dragData || dragData.side === zone.dataset.dropSide) return;
+    event.preventDefault();
+    event.stopPropagation();
+    zone.classList.add("is-over");
+  });
+  zone.addEventListener("dragleave", () => zone.classList.remove("is-over"));
+  zone.addEventListener("drop", event => {
+    if (!dragData || dragData.side === zone.dataset.dropSide) return;
+    event.preventDefault();
+    event.stopPropagation();
+    zone.classList.remove("is-over");
+    const targetPid = dragData.kind === "track" ? (zone.dataset.dropTarget || "__liked__") : "";
+    submitMove(dragData.side, dragData.kind, dragData.id, targetPid);
+  });
+});
+
+document.querySelectorAll(".mini-move").forEach(btn => {
+  btn.addEventListener("click", event => {
+    event.stopPropagation();
+    const srcSide = btn.dataset.moveSide;
+    const dstSide = srcSide === "active" ? "next" : "active";
+    const dstCanvas = document.querySelector(`[data-canvas="${dstSide}"]`);
+    const selectedDst = dstCanvas ? dstCanvas.querySelector(".pl-row.is-selected") : null;
+    const targetPid = btn.dataset.moveKind === "track"
+      ? ((selectedDst && selectedDst.dataset.dropTarget) || "__liked__")
+      : "";
+    submitMove(srcSide, btn.dataset.moveKind, btn.dataset.moveId, targetPid);
   });
 });

@@ -70,28 +70,132 @@ def cover_html(url, cls="cover"):
     return f'<span class="{cls} fallback" aria-hidden="true">♪</span>'
 
 
+def render_rows(tracks, list_id, side, has_other, hidden=False):
+    arrow = "→" if side == "active" else "←"
+    hid = " hidden" if hidden else ""
+    if not tracks:
+        return (f'<tbody class="track-group" data-list-id="{esc(list_id)}"{hid}>'
+                f'<tr><td colspan="6" class="empty-cell">No songs loaded yet. Click Refresh covers above.</td></tr></tbody>')
+    rows = []
+    for idx, t in enumerate(tracks, 1):
+        uri = esc(t.get("uri", ""))
+        artist_attr = esc(t.get("artist", ""))
+        name = esc(t.get("name", ""))
+        artists = esc(t.get("artists") or t.get("artist", ""))
+        album = esc(t.get("album", ""))
+        added = esc(t.get("added_at", ""))
+        dur = esc(t.get("duration", ""))
+        btn = (f'<button type="button" class="mini-move" data-move-kind="track" data-move-id="{uri}" '
+               f'data-move-side="{side}" title="Transfer song">{arrow}</button>' if has_other else "")
+        rows.append(
+            f'<tr class="track-row" draggable="true" data-kind="track" data-id="{uri}" data-side="{side}" '
+            f'data-artist="{artist_attr}" data-search="{esc((name + " " + artists + " " + album).lower())}">'
+            f'<td class="col-num">{idx}</td>'
+            f'<td class="col-title"><div class="tcell">{cover_html(t.get("cover"), "tcover")}'
+            f'<div class="tmeta"><strong>{name}</strong><small>{artists}</small></div></div></td>'
+            f'<td class="col-album">{album}</td>'
+            f'<td class="col-date">{added}</td>'
+            f'<td class="col-dur">{dur}</td>'
+            f'<td class="col-act">{btn}</td></tr>'
+        )
+    return f'<tbody class="track-group" data-list-id="{esc(list_id)}"{hid}>' + "".join(rows) + "</tbody>"
+
+
+def render_canvas(side, acct, preview, csrf, rev, auto, smart, rules, has_other):
+    role = "Current" if side == "active" else "Destination"
+    badge = "Old account" if side == "active" else "New account"
+    arrow = "→" if side == "active" else "←"
+    def f(action, label, extra="", kind="", attrs=""):
+        return form(csrf, action, label, '<input type="hidden" name="revision" value="' + rev + '">' + extra, kind, attrs)
+
+    if not acct:
+        step = "Step 1 · Old" if side == "active" else "Step 2 · New"
+        title = "Connect old Spotify" if side == "active" else "Connect new Spotify"
+        desc = "Start with the account holding your library." if side == "active" else "Authorize your new Spotify account to see both canvases side by side."
+        return (f'<div class="canvas acct-empty" data-canvas="{side}">'
+                f'<span class="role-tag">{step}</span><h3>{title}</h3><p class="note">{desc}</p>'
+                + f("authorize", "Connect Spotify account") + '</div>')
+
+    playlists = preview.get("playlists") or []
+    liked = preview.get("liked") or preview.get("tracks") or []
+    likes_total = preview.get("likes_total") if preview.get("likes_total") is not None else len(liked)
+    sync_act = "sync" if side == "active" else "sync_target"
+    en_act = "enable" if side == "active" else "enable_target"
+    pause_act = "pause" if side == "active" else "pause_target"
+
+    head = (f'<div class="canvas-head"><div class="acct-top">{avatar_html(acct[2] if len(acct)>2 else "", acct[0])}'
+            f'<div><span class="role-tag">{badge}</span><strong>{esc(role)} · {esc(acct[0])}</strong>'
+            f'<small>App …{esc(acct[1])}</small></div></div>'
+            f'<div class="head-actions">'
+            f'<button type="button" class="pill-btn toggle-create" data-side="{side}">+ Create</button>'
+            + f(sync_act, "↻ Sync", kind="pill-btn sub") + '</div></div>')
+
+    create_box = (f'<div class="create-box" data-create-box="{side}" hidden>'
+                  + f("create_playlist", "Create playlist",
+                      f'<input type="hidden" name="side" value="{side}"><input name="name" maxlength="100" required placeholder="New playlist name">',
+                      kind="pill-btn") + '</div>')
+
+    lib_head = (f'<div class="lib-bar"><span class="chip-active">Playlists</span>'
+                f'<input type="search" class="canvas-search" data-side="{side}" placeholder="Search songs or playlists…"></div>')
+
+    liked_row = (f'<div class="pl-row is-selected drop-slot" data-select="__liked__" data-side="{side}" '
+                 f'data-drop-side="{side}" data-drop-target="__liked__" data-search="liked songs">'
+                 f'<span class="heart-tile" aria-hidden="true">♥</span>'
+                 f'<div class="pl-meta"><strong>Liked Songs</strong><small>📌 Playlist · {likes_total} songs</small></div></div>')
+
+    pl_rows = []
+    tbodies = [render_rows(liked, "__liked__", side, has_other, hidden=False)]
+    for p in playlists:
+        pid = esc(p.get("id", ""))
+        pname = esc(p.get("name", "Playlist"))
+        powner = esc(p.get("owner_name") or ("You" if p.get("owned") else "Spotify"))
+        pcount = p.get("count")
+        cnt_str = f" · {pcount} songs" if pcount is not None else ""
+        move_btn = (f'<button type="button" class="mini-move" data-move-kind="playlist" data-move-id="{pid}" '
+                    f'data-move-side="{side}" title="Transfer playlist">{arrow}</button>' if has_other else "")
+        drop_attr = f' data-drop-side="{side}" data-drop-target="{pid}"' if p.get("owned") else ""
+        pl_rows.append(
+            f'<div class="pl-row drop-slot" draggable="true" data-kind="playlist" data-id="{pid}" data-side="{side}" '
+            f'data-select="{pid}"{drop_attr} data-search="{esc(pname.lower())}">'
+            f'{cover_html(p.get("cover"), "pl-thumb")}'
+            f'<div class="pl-meta"><strong>{pname}</strong><small>Playlist · {powner}{cnt_str}</small></div>'
+            f'{move_btn}</div>'
+        )
+        tbodies.append(render_rows(p.get("tracks") or [], pid, side, has_other, hidden=True))
+
+    table = (f'<div class="table-wrap"><table class="sp-table">'
+             f'<thead><tr><th class="col-num">#</th><th>Title</th><th class="col-album">Album</th>'
+             f'<th class="col-date">Date added</th><th class="col-dur">⏱</th><th class="col-act"></th></tr></thead>'
+             + "".join(tbodies) + '</table></div>')
+
+    chk = "checked" if smart else ""
+    cat_open = " open" if auto else ""
+    cat_box = (f'<details class="cat-box"{cat_open}><summary>Auto-categorize likes into genres '
+               f'{"(On)" if auto else "(Off)"}</summary>'
+               f'<p class="note">Runs locally in Python using built-in genre matching + your custom rules—works on both accounts.</p>'
+               + f(en_act, "Save & enable auto-categorize",
+                   f'<label class="chk"><input type="checkbox" name="smart" value="1" {chk}> Use built-in smart genre matcher</label>'
+                   f'<label>Custom rules (one Genre = Artist per line)<textarea class="rules-box" data-side="{side}" name="rules" rows="3" maxlength="5000" '
+                   f'placeholder="Bollywood = Arijit Singh&#10;Pop = Taylor Swift">{esc(rules)}</textarea></label>')
+               + (f(pause_act, "Pause auto-categorize", kind="sub") if auto else "")
+               + '</details>')
+
+    return (f'<div class="canvas drop-canvas" data-canvas="{side}" data-drop-side="{side}" data-drop-target="__liked__">'
+            f'{head}{create_box}{lib_head}<div class="pl-list">{liked_row}{"".join(pl_rows)}</div>'
+            f'{table}{cat_box}</div>')
+
+
 def dashboard(hub, csrf):
     v = hub.view
     def f(action, label, extra="", kind="", attrs=""):
         return form(csrf, action, label, '<input type="hidden" name="revision" value="' + v["rev"] + '">' + extra, kind, attrs)
-    def person_card(role, a, draggable=False):
-        drag = ' id="source-card" draggable="true"' if draggable else ""
-        hint = '<small class="drag-hint">Drag to destination to transfer</small>' if draggable else ""
-        return (f'<div class="acct-card {"is-active" if role=="Current" else "is-dest"}"{drag}>'
-                f'<div class="acct-top">{avatar_html(a[2] if len(a)>2 else "", a[0])}'
-                f'<div><span class="role-tag">{esc(role)}</span>'
-                f'<strong>{esc(role)} · {esc(a[0])}</strong>'
-                f'<small>App …{esc(a[1])}</small></div></div>{hint}</div>')
 
     active, dest = v["active"], v["next"]
-    preview = v.get("preview") or {}
-    playlists = preview.get("playlists") or []
-    tracks = preview.get("tracks") or []
     prog = hub.progress or {"pct": 0, "phase": "Idle"}
     pct = prog["pct"] if hub.busy else (100 if active and v["last"] else 0)
-    state = "Syncing" if hub.busy else ("Hourly checks on" if v["auto"] else ("Connected" if active else "Start here"))
+    state = "Syncing" if hub.busy else ("Auto-categorize on" if (v["auto"] or v.get("next_auto")) else ("Connected" if active else "Start here"))
     hero_cls = "hero is-busy" if hub.busy else "hero"
-    eq = '<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>' if (hub.busy or v["auto"]) else ""
+    eq = '<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>' if (hub.busy or v["auto"] or v.get("next_auto")) else ""
     html = (f'<section class="{hero_cls}"><div class="hero-row"><strong>{eq}{state}</strong>'
             f'<a class="refresh" href="/">Refresh ↻</a></div>'
             f'<p role="status">{esc(hub.status)}</p>'
@@ -101,81 +205,38 @@ def dashboard(hub, csrf):
     if hub.busy:
         html += '<span id="busy" hidden></span>'
 
-    html += '<section class="stage"><h2>Old → New Transfer</h2><div class="accounts-grid">'
-    if active:
-        html += person_card("Current", active, draggable=bool(dest))
-    else:
-        html += ('<div class="acct-card is-empty"><span class="role-tag">Step 1 · Old</span>'
-                 '<strong>Connect old Spotify</strong><small>Start with the account holding your library.</small></div>')
-
-    bridge_cls = "bridge is-flowing" if (active and dest and hub.busy) else ("bridge is-ready" if (active and dest) else "bridge")
+    has_both = bool(active and dest)
+    bridge_cls = "bridge is-flowing" if (has_both and hub.busy) else ("bridge is-ready" if has_both else "bridge")
+    html += '<section class="stage"><div class="stage-head"><h2>Your Library · Old ↔ New</h2>'
+    if has_both:
+        html += '<small>Drag any song or playlist between canvases (both directions), or tap → / ←. Duplicates are skipped.</small>'
+    html += '</div><div class="dual-canvas">'
+    html += render_canvas("active", active, v.get("preview") or {}, csrf, v["rev"], v["auto"], v.get("smart", True), v["rules"], has_both)
     html += f'<div class="{bridge_cls}" aria-hidden="true"><span></span><span></span><span></span></div>'
-
-    if dest:
-        html += (f'<div id="drop-target" class="drop-zone">{person_card("Destination", dest)}'
-                 f'<div class="drop-label">Drop Old account here or tap Transfer</div></div>')
-    else:
-        html += ('<div id="drop-target" class="acct-card is-empty"><span class="role-tag">Step 2 · New</span>'
-                 '<strong>Connect new Spotify</strong><small>Authorize your destination account next.</small></div>')
+    html += render_canvas("next", dest, v.get("next_preview") or {}, csrf, v["rev"], v.get("next_auto", False), v.get("next_smart", True), v.get("next_rules", ""), has_both)
     html += '</div>'
 
-    if dest:
-        html += ('<p class="note">Adds saved items, creates private playlist copies, and forgets the old login once verified.</p>'
-                 + f("transfer", "Transfer setup", attrs='id="transfer-form"'))
+    if has_both:
+        html += ('<form id="move-form" action="/move" method="post" hidden>'
+                 f'<input type="hidden" name="nonce" value="{csrf}">'
+                 f'<input type="hidden" name="revision" value="{v["rev"]}">'
+                 '<input type="hidden" name="direction" value="forward">'
+                 '<input type="hidden" name="kind" value="">'
+                 '<input type="hidden" name="id" value="">'
+                 '<input type="hidden" name="target" value=""></form>')
+        html += '<div class="transfer-bar">' + f("transfer", "Transfer entire library (Old → New)", attrs='id="transfer-form"')
         if v["backup"]:
-            html += f'<p class="note">Snapshot expires {esc(v["backup"])}.</p>' + f("recover", "Use temporary snapshot", kind="sub")
+            html += f("recover", f"Use temporary snapshot (expires {v['backup']})", kind="sub")
         if v.get("incomplete"):
             html += f("accept", "Finish without skipped items", '<label>Type ACCEPT to confirm<input name="decision" required pattern="ACCEPT"></label>', "danger")
-        html += f("cancel", "Cancel destination", kind="sub")
-    html += f("authorize", "Connect old or switch account" if not active else ("Connect new account" if not dest else "Reconnect an account"), kind="sub" if dest else "") + '</section>'
+        html += f("cancel", "Cancel destination", kind="sub") + '</div>'
+    elif active:
+        html += f("authorize", "Connect new account (side-by-side)", kind="")
+    if has_both:
+        html += f("authorize", "Reconnect an account", kind="sub")
+    html += '</section>'
 
     if active:
-        html += '<section><h2>Your Library Covers</h2>'
-        if playlists:
-            cards = "".join(
-                f'<div class="pl-card">{cover_html(p.get("cover"))}<strong>{esc(p.get("name",""))}</strong>'
-                f'<small>{"Owned" if p.get("owned") else "Saved"}'
-                f'{(" · " + str(p["count"]) + " items") if p.get("count") is not None else ""}</small></div>'
-                for p in playlists
-            )
-            html += f'<div class="cover-rail">{cards}</div>'
-        else:
-            html += '<p class="note">Tap below to load your playlist covers, liked songs, and connection status.</p>'
-        html += f("sync", "Refresh covers & check connection" if not v["auto"] else "Sync now", kind="sub") + '</section>'
-
-        # Extract existing genre labels for quick drag-drop chips
-        existing_genres = []
-        for line in (v["rules"] or "").splitlines():
-            lbl, sep, _ = line.partition("=")
-            lbl = lbl.strip()
-            if sep and lbl and lbl not in existing_genres:
-                existing_genres.append(lbl)
-        for preset in ("Bollywood", "Pop", "Hip Hop", "Indie"):
-            if preset not in existing_genres and len(existing_genres) < 6:
-                existing_genres.append(preset)
-
-        html += '<section id="likes-section"><h2>Liked Songs → Playlists</h2>'
-        if tracks:
-            chips = "".join(f'<button type="button" class="genre-chip" data-genre="{esc(g)}">+ {esc(g)}</button>' for g in existing_genres)
-            chips += '<button type="button" class="genre-chip is-new" data-genre="__new__">+ New genre</button>'
-            tcards = "".join(
-                f'<div class="track-card" draggable="true" data-artist="{esc(t.get("artist",""))}">'
-                f'{cover_html(t.get("cover"), "tcover")}'
-                f'<div class="tmeta"><strong>{esc(t.get("name",""))}</strong><small>{esc(t.get("artist",""))}</small></div>'
-                f'<span class="drag-pill">Drag</span></div>'
-                for t in tracks
-            )
-            html += (f'<p class="note">Drag a song onto a genre pill (or tap a song, then a genre) to add a rule.</p>'
-                     f'<div class="genre-chips">{chips}</div><div class="track-rail">{tcards}</div>')
-        else:
-            html += '<p class="note">Enter <code>Genre = Artist</code> rules below. Unmatched likes go to <b>Liked · Unclassified</b>.</p>'
-        html += f("enable", "Save rules & enable hourly checks",
-                  '<label>Artist rules (one Genre = Artist per line)<textarea id="rules-box" name="rules" rows="4" maxlength="5000" '
-                  'placeholder="Pop = Taylor Swift&#10;Bollywood = Arijit Singh">' + esc(v["rules"]) + '</textarea></label>')
-        if v["auto"]:
-            html += f("pause", "Pause hourly checks", kind="sub")
-        html += '</section>'
-
         html += '<details><summary>Merge songs into Library mix</summary><p>Combine Liked Songs and owned playlists into one private <b>Library mix</b> playlist (max 10,000 tracks, skips episodes).</p>' + f("merge", "Update Library mix") + '</details>'
         html += ('<details><summary>Change developer app</summary><p>Register this exact callback under another eligible Spotify app:</p>'
                  f'<code>{esc(sp.REDIRECT)}</code>' + f("authorize", "Authorize replacement app",
@@ -324,7 +385,21 @@ def build(client, origin, password, secret, directory, store=None):
             if not record:
                 return message("Confirmation expired. Start again.")
             error = hub.submit("connect", record[1]) if path=="/confirm" else ""
-        elif path in ("/transfer","/recover","/cancel","/merge","/enable","/sync","/pause","/snapshot","/erase","/accept"):
+        elif path in ("/enable", "/enable_target"):
+            payload = {"rules": data.get("rules", ""), "smart": data.get("smart") == "1"}
+            error = hub.submit(path[1:], payload, data.get("revision", ""))
+        elif path == "/move":
+            payload = {
+                "direction": data.get("direction", "forward"),
+                "kind": data.get("kind", ""),
+                "id": data.get("id", ""),
+                "target": data.get("target", ""),
+            }
+            error = hub.submit("move", payload, data.get("revision", ""))
+        elif path == "/create_playlist":
+            payload = {"side": data.get("side", "active"), "name": data.get("name", "")}
+            error = hub.submit("create_playlist", payload, data.get("revision", ""))
+        elif path in ("/transfer","/recover","/cancel","/merge","/sync","/sync_target","/pause","/pause_target","/snapshot","/erase","/accept"):
             if path in ("/erase","/accept") and data.get("decision") != path[1:].upper():
                 return message("Type the confirmation word.")
             if path == "/erase":

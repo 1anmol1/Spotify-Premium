@@ -232,6 +232,53 @@ class Tests(unittest.TestCase):
             self.assertIn("progress", st.json())
             self.assertIn("https://*.scdn.co", st.headers["content-security-policy"])
 
+    def test_dual_canvas_move_dedup_and_target_genres(self):
+        self.old.playlists["mylist"]["songs"] = [track("a"), track("b"), track("a")]
+        self.connect("target")
+        self.h.perform("sync")
+        # Both canvases have previews, and playlist tracks are populated
+        self.assertTrue(self.h.data["preview"]["playlists"][0]["tracks"])
+        self.assertEqual(self.h.data["next"]["preview"]["playlists"], [])
+
+        # Forward move playlist (deduplicates tracks inside and removes from old canvas)
+        self.h.perform("move", {"direction": "forward", "kind": "playlist", "id": "mylist"})
+        self.assertEqual(len(self.new.playlists), 1)
+        new_pl = next(iter(self.new.playlists.values()))
+        self.assertEqual(new_pl["songs"], [track("a"), track("b")])
+        self.assertEqual(self.h.data["preview"]["playlists"], [])
+        self.assertEqual(len(self.h.data["next"]["preview"]["playlists"]), 1)
+
+        # Duplicate playlist move prevented (second move skips existing songs)
+        self.h.perform("move", {"direction": "forward", "kind": "playlist", "id": "mylist"})
+        self.assertEqual(len(self.new.playlists), 1)
+        self.assertIn("duplicates skipped", self.h.status)
+
+        # Duplicate track move to playlist prevented
+        self.h.perform("move", {"direction": "forward", "kind": "track", "id": track("a"), "target": new_pl["id"]})
+        self.assertIn("duplicate skipped", self.h.status)
+        self.assertEqual(new_pl["songs"], [track("a"), track("b")])
+
+        # Reverse move track (New -> Old Liked Songs)
+        self.new.items.add(track("z"))
+        self.h.perform("sync_target")
+        self.assertTrue(any(t["uri"] == track("z") for t in self.h.data["next"]["preview"]["liked"]))
+        self.h.perform("move", {"direction": "reverse", "kind": "track", "id": track("z"), "target": "__liked__"})
+        self.assertIn(track("z"), self.old.items)
+        self.assertFalse(any(t["uri"] == track("z") for t in self.h.data["next"]["preview"]["liked"]))
+
+        # Smart auto-categorization works on Destination (New) account too
+        self.new.items.add(track("k"))
+        self.h.perform("enable_target", {"rules": "Indie = Example Band", "smart": True})
+        self.assertTrue(self.h.data["next"]["auto"])
+        self.assertTrue(any(p["name"] == "Liked · Indie" for p in self.new.playlists.values()))
+
+        # Duplicate playlist creation prevented
+        self.h.perform("create_playlist", {"side": "next", "name": "My Mix"})
+        count_before = len(self.new.playlists)
+        self.h.perform("create_playlist", {"side": "next", "name": "my mix"})
+        self.assertEqual(len(self.new.playlists), count_before)
+        self.assertIn("duplicate prevented", self.h.status)
+
 
 if __name__=="__main__":
     unittest.main()
