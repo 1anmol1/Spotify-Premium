@@ -253,7 +253,7 @@ def track_card(song, added_at=""):
     }
 
 
-def preview_library(api, profile, limit=25, playlist_items=10):
+def preview_library(api, profile, limit=25, playlist_items=20):
     """Fetch lightweight cover art, counts, and playlist tracks for dashboard display."""
     playlists = []
     res_p = api.call("GET", f"/me/playlists?limit={limit}") or {}
@@ -662,6 +662,7 @@ def sync_genres(api, profile, state, commit, progress=None, live=None):
     cache = state.setdefault("genre_cache", {})
     lookups = 0
     tracks = {}
+    track_cards = {}
     groups = {}
     track_previews = []
 
@@ -692,8 +693,10 @@ def sync_genres(api, profile, state, commit, progress=None, live=None):
                     labels.add(found)
         tracks[uri] = labels
         card = track_card(song, added_at)
-        if card and len(track_previews) < 25 and source_label == "Liked Songs":
-            track_previews.append(card)
+        if card:
+            track_cards[uri] = card
+            if len(track_previews) < 25 and source_label == "Liked Songs":
+                track_previews.append(card)
         if live and card:
             chosen = sorted(labels or {"Unclassified"})[0]
             live({
@@ -744,18 +747,39 @@ def sync_genres(api, profile, state, commit, progress=None, live=None):
     if progress:
         progress(50, "Checking managed playlists…")
     old_pl_tracks = {pl.get("id"): pl.get("tracks", []) for pl in (state.get("preview") or {}).get("playlists") or []}
-    state["preview"] = {
-        "playlists": [{
-            "id": p["id"],
-            "uri": p.get("uri") or ("spotify:playlist:" + p["id"]),
+    preview_pls = []
+    for p in all_playlists[:20]:
+        pl_id = p["id"]
+        owner_obj = p.get("owner") or {}
+        owner_id = owner_obj.get("id", "")
+        cached_tr = old_pl_tracks.get(pl_id) or []
+        if not cached_tr and owner_id != "spotify" and not (p.get("description") or "").startswith(prefix):
+            try:
+                rows = api.call("GET", f"/playlists/{pl_id}/items?limit=25&additional_types=track,episode") or {}
+                seen_u, seen_k = set(), set()
+                for r in rows.get("items") or []:
+                    c = track_card(entry(r), r.get("added_at", ""))
+                    if c:
+                        sig = (c["name"].casefold(), c["artist"].casefold())
+                        c["duplicate"] = (c["uri"] in seen_u) or (sig in seen_k)
+                        seen_u.add(c["uri"])
+                        seen_k.add(sig)
+                        cached_tr.append(c)
+            except Exception:
+                pass
+        preview_pls.append({
+            "id": pl_id,
+            "uri": p.get("uri") or ("spotify:playlist:" + pl_id),
             "name": (p.get("name") or "Playlist")[:60],
             "cover": cover_url(p),
-            "owned": (p.get("owner") or {}).get("id") == profile["id"],
-            "owner_name": ((p.get("owner") or {}).get("display_name") or (p.get("owner") or {}).get("id") or "Spotify")[:40],
+            "owned": owner_id == profile["id"],
+            "owner_name": (owner_obj.get("display_name") or owner_id or "Spotify")[:40],
             "count": ((p.get("items") or p.get("tracks") or {}).get("total")
-                      if isinstance(p.get("items") or p.get("tracks"), dict) else None),
-            "tracks": old_pl_tracks.get(p["id"], []),
-        } for p in all_playlists[:20]],
+                      if isinstance(p.get("items") or p.get("tracks"), dict) else len(cached_tr)),
+            "tracks": cached_tr,
+        })
+    state["preview"] = {
+        "playlists": preview_pls,
         "tracks": track_previews,
         "liked": track_previews,
         "likes_total": len(tracks),
@@ -797,9 +821,26 @@ def sync_genres(api, profile, state, commit, progress=None, live=None):
             raise StopSync("Check the privacy and description of your managed playlists.")
         elif name and existing.get("name") != name[:100]:
             api.call("PUT", f"/playlists/{pid}", {"name": name[:100]})
+        def sync_preview_pl(pl_obj, pl_id, pl_name, uris):
+            pl_tracks = [track_cards[u] for u in uris[:25] if u in track_cards]
+            pl_preview = next((x for x in state["preview"]["playlists"] if x.get("id") == pl_id), None)
+            if pl_preview is None:
+                state["preview"]["playlists"].append({
+                    "id": pl_id, "uri": "spotify:playlist:" + pl_id, "name": pl_name[:60],
+                    "cover": cover_url(pl_obj), "owned": True,
+                    "owner_name": (profile.get("display_name") or profile["id"])[:40],
+                    "count": len(uris), "tracks": pl_tracks,
+                })
+            else:
+                pl_preview["name"] = pl_name[:60]
+                pl_preview["count"] = len(uris)
+                if pl_tracks:
+                    pl_preview["tracks"] = pl_tracks
+
         digest = hashlib.sha256(json.dumps(sorted(desired)).encode()).hexdigest()
         revision = existing.get("snapshot_id")
         if revision and record.get("snapshot") == revision and record.get("digest") == digest:
+            sync_preview_pl(existing, pid, name, desired)
             continue
         want = set(desired)
         current = [entry(row).get("uri") for row in playlist_rows(api, pid)]
@@ -817,17 +858,7 @@ def sync_genres(api, profile, state, commit, progress=None, live=None):
         if Counter(actual) != Counter(desired):
             raise StopSync(f"Genre membership changed during verification: {name or pid}. Will retry.")
         record.update(snapshot=last.get("snapshot_id"), digest=digest)
-        pl_preview = next((x for x in state["preview"]["playlists"] if x.get("id") == pid), None)
-        if pl_preview is None:
-            state["preview"]["playlists"].append({
-                "id": pid, "uri": "spotify:playlist:" + pid, "name": name[:60],
-                "cover": cover_url(existing), "owned": True,
-                "owner_name": (profile.get("display_name") or profile["id"])[:40],
-                "count": len(desired), "tracks": [],
-            })
-        else:
-            pl_preview["name"] = name[:60]
-            pl_preview["count"] = len(desired)
+        sync_preview_pl(existing, pid, name, desired)
         commit()
     return len(tracks), len(expected)
 

@@ -479,7 +479,12 @@ class Hub:
                     dest["smart"] = True
                     dest["include_playlists"] = False
                 dest["auto"] = True
-            if dest.get("auto"):
+            if job == "sync_target" and arg == "__cat__":
+                if not dest.get("allow_generes"):
+                    raise sp.StopSync('Allow creating the "Generes" folder group before categorizing songs.')
+                count, lists = sp.sync_genres(t_api, t_profile, dest, self.save, progress=self.step, live=self.push_live)
+                self.status = f"New account: categorized {count} songs across {lists} genre playlists."
+            elif dest.get("auto"):
                 count, lists = sp.sync_genres(t_api, t_profile, dest, self.save, progress=self.step, live=self.push_live)
                 self.status = f"New account: categorized {count} songs across {lists} genre playlists."
             else:
@@ -506,7 +511,12 @@ class Hub:
                     d["smart"] = d.get("smart", True)
                     d["include_playlists"] = False
                 d["auto"] = True
-            if d["auto"]:
+            if job == "sync" and arg == "__cat__":
+                if not d.get("allow_generes"):
+                    raise sp.StopSync('Allow creating the "Generes" folder group before categorizing songs.')
+                count, lists = sp.sync_genres(api, profile, d, self.save, progress=self.step, live=self.push_live)
+                self.status = f"Categorized {count} songs across {lists} genre playlists."
+            elif d["auto"]:
                 count, lists = sp.sync_genres(api, profile, d, self.save, progress=self.step, live=self.push_live)
                 self.status = f"Categorized {count} songs across {lists} genre playlists."
             else:

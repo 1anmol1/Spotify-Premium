@@ -43,7 +43,7 @@ def page(title, body, code=200, nav=None, active_path="/"):
                 ("/privacy", "Privacy", "Data handling and privacy notice"),
             )
         )
-        nav_html = f'<nav class="top-nav" aria-label="Dashboard sections">{tabs}<div class="nav-user">{role_badge}{logout_btn}</div></nav>'
+        nav_html = f'<nav class="top-nav" aria-label="Dashboard sections"><div class="nav-tabs">{tabs}</div><div class="nav-user">{role_badge}{logout_btn}</div></nav>'
     return HTMLResponse(f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#102f32"><meta name="apple-mobile-web-app-capable" content="yes">
@@ -335,7 +335,7 @@ def dashboard_genres(hub, nav):
                     f'<label class="chk"><input type="checkbox" name="smart" value="1" {chk_s}> Smart single-word genre matcher (includes public playlists)</label>'
                     f'<label class="chk"><input type="checkbox" name="include_playlists" value="1" {chk_p}> Also categorize songs inside my existing playlists</label>',
                     attrs='data-tip="Requires your permission to create the Generes group before categorizing"')
-                + f(sync_act, "Categorize & sync now", kind="sub")
+                + f(sync_act, "Categorize & sync now", '<input type="hidden" name="rules" value="__cat__">', kind="sub")
                 + (f(pause_act, "Pause auto-categorize", kind="sub") if auto else "")
                 + '</details>')
 

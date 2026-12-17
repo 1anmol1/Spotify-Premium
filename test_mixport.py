@@ -414,9 +414,15 @@ class Tests(unittest.TestCase):
         self.h.perform("enable", {"smart": True, "include_playlists": True, "allow_generes": True})
         self.assertTrue(self.h.live_feed)
         self.assertTrue(any(g["genre"] == "Phonk" for g in self.h.data["genre_summary"]))
-        # Playlist track("c") should also be included in categorized Generes · Phonk playlist
+        # Playlist track("c") should also be included in categorized Generes · Phonk playlist AND preview tracks
         phonk_pl = next(p for p in self.old.playlists.values() if p["name"] == "Generes · Phonk")
         self.assertIn(track("c"), phonk_pl["songs"])
+        phonk_prev = next(p for p in self.h.data["preview"]["playlists"] if p["name"] == "Generes · Phonk")
+        self.assertTrue(any(t["uri"] == track("c") for t in phonk_prev["tracks"]))
+        # Re-syncing keeps Generes playlist tracks populated even on unchanged snapshot fast-path
+        self.h.perform("sync")
+        phonk_prev2 = next(p for p in self.h.data["preview"]["playlists"] if p["name"] == "Generes · Phonk")
+        self.assertTrue(any(t["uri"] == track("c") for t in phonk_prev2["tracks"]))
 
         # Recommend similar tracks for New account (filters out track("a") already on New) & add one
         self.connect("target")
