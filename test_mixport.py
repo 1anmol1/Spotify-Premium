@@ -170,7 +170,12 @@ class Tests(unittest.TestCase):
         base="https://example.test"
         website=app.build(self.client,base,self.passwd,self.key,self.root)
         with TestClient(website, base_url=base,headers={"Origin":base}) as c:
-            self.assertNotIn("Your library",c.get("/").text)
+            logged_out = c.get("/").text
+            self.assertNotIn("Your library", logged_out)
+            self.assertIn("Welcome back", logged_out)
+            self.assertIn("auth-shell", logged_out)
+            self.assertIn("auth-continue", logged_out)
+            self.assertIn("auth-step-pass", logged_out)
             for path in app.STATIC:
                 r=c.get("/"+path)
                 self.assertEqual(r.status_code,200)

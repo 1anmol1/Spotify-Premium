@@ -28,7 +28,7 @@ HEADERS = {"Cache-Control":"no-store", "Referrer-Policy":"same-origin", "X-Conte
 COOKIE = "__Host-mixport"
 
 
-def page(title, body, code=200, nav=None, active_path="/"):
+def page(title, body, code=200, nav=None, active_path="/", auth_mode=False):
     nav_html = ""
     if nav:
         role_badge = '<span class="role-pill is-admin">Admin</span>' if nav["role"] == "admin" else f'<span class="role-pill">{esc(nav["email"])}</span>'
@@ -44,6 +44,18 @@ def page(title, body, code=200, nav=None, active_path="/"):
             )
         )
         nav_html = f'<nav class="top-nav" aria-label="Dashboard sections"><div class="nav-tabs">{tabs}</div><div class="nav-user">{role_badge}{logout_btn}</div></nav>'
+    main_html = (
+        f'<main class="auth-shell">{body}<footer class="auth-foot"><a href="/privacy">Privacy &amp; security</a> · '
+        '<a href="https://www.spotify.com/account/apps/">Manage Spotify access</a> · Mixport</footer></main>'
+        if auth_mode else
+        f'<main><header><a href="/" class="brand"><img src="/icon-192.png" width="38" height="38" alt="">Mixport</a>'
+        f'<div class="hdr-right"><a href="/" class="home-pill" data-tip="Home">⌂</a><button id="install" hidden>Install App</button></div></header>{nav_html}<div id="network" hidden>Offline · reconnect before making changes</div>'
+        f'<h1 class="page-title">{esc(title)}</h1>{body}'
+        '<footer><a href="/privacy">Privacy &amp; security</a> · <a href="https://www.spotify.com/account/apps/">Manage Spotify access</a>'
+        '<details><summary>Install Mixport as an app</summary>Android · Chrome menu → Add to Home screen → Install.'
+        '<br>iPhone · Safari → Share → Add to Home Screen → Open as Web App → Add.</details>'
+        'Mixport personal library manager. Uses official Spotify Web API.</footer></main>'
+    )
     return HTMLResponse(f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#121212"><meta name="apple-mobile-web-app-capable" content="yes">
@@ -51,13 +63,7 @@ def page(title, body, code=200, nav=None, active_path="/"):
 <link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/apple.png">
 <link rel="icon" href="/icon-192.png"><link rel="stylesheet" href="/app.css">
 <script defer src="/app.js"></script><title>{esc(title)} · Mixport</title></head>
-<body><main><header><a href="/" class="brand"><img src="/icon-192.png" width="38" height="38" alt="">Mixport</a>
-<div class="hdr-right"><a href="/" class="home-pill" data-tip="Home">⌂</a><button id="install" hidden>Install App</button></div></header>{nav_html}<div id="network" hidden>Offline · reconnect before making changes</div>
-<h1 class="page-title">{esc(title)}</h1>{body}
-<footer><a href="/privacy">Privacy &amp; security</a> · <a href="https://www.spotify.com/account/apps/">Manage Spotify access</a>
-<details><summary>Install Mixport as an app</summary>Android · Chrome menu → Add to Home screen → Install.
-<br>iPhone · Safari → Share → Add to Home Screen → Open as Web App → Add.</details>
-Mixport personal library manager. Uses official Spotify Web API.</footer></main></body></html>""", status_code=code, headers=HEADERS)
+<body class="{'auth-body' if auth_mode else ''}">{main_html}</body></html>""", status_code=code, headers=HEADERS)
 
 
 def message(text, code=400):
@@ -669,12 +675,37 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 return message("Please sign in again.",401)
             has_admin_email = bool(hub.view.get("admin_email") or admin_email)
             email_req = "required" if has_admin_email else ""
-            hint = ("Sign in with your Email and Password (Admin or User account)." if has_admin_email else
-                    "Users sign in with email and password. Leave email blank for initial Admin sign-in using the dashboard password.")
-            ph = "you@example.com" if has_admin_email else "user@example.com (or blank for initial Admin)"
-            return page("Sign in",f'<section><h2>Sign in to Mixport</h2><p>{hint}</p>'
-                        f'<form method="post" action="/login"><label>Email<input name="email" type="email" autocomplete="username" placeholder="{ph}" {email_req}></label>'
-                        '<label>Password<input name="password" type="password" autocomplete="current-password" required></label><button>Sign in</button></form></section>')
+            hint_note = ("" if has_admin_email else
+                         '<p class="auth-hint">Leave email blank for initial Admin sign-in.</p>')
+            mark_svg = ('<svg class="auth-mark" viewBox="0 0 40 40" width="44" height="44" aria-hidden="true">'
+                        '<circle cx="20" cy="20" r="20" fill="#ffffff"/>'
+                        '<path d="M11 15.2c5.9-1.7 12.8-1.4 18.2 1.3" fill="none" stroke="#121212" stroke-width="2.9" stroke-linecap="round"/>'
+                        '<path d="M12.5 20.6c4.9-1.3 10.6-1 15 1.1" fill="none" stroke="#121212" stroke-width="2.5" stroke-linecap="round"/>'
+                        '<path d="M14.2 25.6c3.8-.9 8.1-.7 11.4.9" fill="none" stroke="#121212" stroke-width="2.2" stroke-linecap="round"/>'
+                        '</svg>')
+            body = (
+                f'<div class="auth-card">{mark_svg}<h1 class="auth-title">Welcome back</h1>'
+                f'<form id="login-form" class="auth-form" method="post" action="/login" data-require-email="{"1" if has_admin_email else "0"}">'
+                '<div id="auth-step-email" class="auth-step">'
+                f'<label class="auth-label" for="login-email">Email</label>'
+                f'<input id="login-email" class="auth-input" name="email" type="email" autocomplete="username" placeholder="name@domain.com" {email_req}>'
+                '<div id="auth-email-err" class="auth-err" hidden></div>'
+                '<button type="button" id="auth-continue" class="auth-btn" hidden>Continue</button>'
+                f'{hint_note}</div>'
+                '<div id="auth-step-pass" class="auth-step">'
+                '<div id="auth-email-bar" class="auth-email-bar" hidden>'
+                '<span id="auth-email-shown"></span>'
+                '<button type="button" id="auth-change-email" class="auth-link-btn">Change</button>'
+                '</div>'
+                '<label class="auth-label" for="login-password">Password</label>'
+                '<div class="auth-pass-wrap">'
+                '<input id="login-password" class="auth-input" name="password" type="password" autocomplete="current-password" required>'
+                '<button type="button" id="auth-toggle-pw" class="auth-eye" aria-label="Show password" data-tip="Show password">👁</button>'
+                '</div>'
+                '<button type="submit" id="auth-submit" class="auth-btn">Continue</button>'
+                '</div></form></div>'
+            )
+            return page("Sign in to Mixport", body, auth_mode=True)
         csrf, role, user_email = session[1], session[2], session[3]
         nav = {"csrf": csrf, "role": role, "email": user_email}
         ticket = request.cookies.get("__Host-confirm","")

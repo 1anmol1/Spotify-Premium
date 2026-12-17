@@ -410,3 +410,73 @@ document.querySelectorAll("[data-drop-side]").forEach(zone => {
     submitMove(dragData.side, dragData.kind, dragData.id, targetPid);
   });
 });
+
+// Two-step Spotify-style login enhancement (non-JS clients still see both fields)
+const loginForm = document.querySelector("#login-form");
+if (loginForm) {
+  const stepEmail = document.querySelector("#auth-step-email");
+  const stepPass = document.querySelector("#auth-step-pass");
+  const btnContinue = document.querySelector("#auth-continue");
+  const btnChange = document.querySelector("#auth-change-email");
+  const emailBar = document.querySelector("#auth-email-bar");
+  const emailShown = document.querySelector("#auth-email-shown");
+  const emailErr = document.querySelector("#auth-email-err");
+  const emailInput = document.querySelector("#login-email");
+  const passInput = document.querySelector("#login-password");
+  const submitBtn = document.querySelector("#auth-submit");
+  const togglePw = document.querySelector("#auth-toggle-pw");
+  if (stepEmail && stepPass && btnContinue && emailInput && passInput) {
+    btnContinue.hidden = false;
+    stepPass.hidden = true;
+    const goToPassword = () => {
+      const val = emailInput.value.trim();
+      const reqEmail = loginForm.dataset.requireEmail === "1";
+      if (emailErr) { emailErr.hidden = true; emailErr.textContent = ""; }
+      if ((reqEmail && !val) || (val && !val.includes("@"))) {
+        if (emailErr) {
+          emailErr.textContent = "Enter a valid email address.";
+          emailErr.hidden = false;
+        }
+        emailInput.focus();
+        return;
+      }
+      stepEmail.hidden = true;
+      stepPass.hidden = false;
+      if (emailBar && emailShown) {
+        emailShown.textContent = val || "Initial Admin";
+        emailBar.hidden = false;
+      }
+      if (submitBtn) submitBtn.textContent = "Log in";
+      passInput.focus();
+    };
+    btnContinue.addEventListener("click", goToPassword);
+    emailInput.addEventListener("keydown", event => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        goToPassword();
+      }
+    });
+    if (btnChange) {
+      btnChange.addEventListener("click", () => {
+        stepPass.hidden = true;
+        stepEmail.hidden = false;
+        if (emailBar) emailBar.hidden = true;
+        emailInput.focus();
+      });
+    }
+    loginForm.addEventListener("submit", event => {
+      if (stepPass.hidden) {
+        event.preventDefault();
+        goToPassword();
+      }
+    });
+    if (togglePw) {
+      togglePw.addEventListener("click", () => {
+        const show = passInput.type === "password";
+        passInput.type = show ? "text" : "password";
+        togglePw.setAttribute("aria-label", show ? "Hide password" : "Show password");
+        togglePw.setAttribute("data-tip", show ? "Hide password" : "Show password");
+      });
+    }
+  }
+}
