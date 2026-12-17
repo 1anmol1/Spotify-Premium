@@ -311,6 +311,15 @@ def dashboard_settings(hub, nav):
         for u in users_list
     ) or '<p class="note">No user accounts added yet.</p>'
 
+    html += ('<section><h2>Admin · Login Email &amp; Password</h2>'
+             '<p>Set an Admin email (and optional custom Admin password) so Admin signs in with Email + Password on the login screen. Current Admin email: <b>'
+             + esc(v.get("admin_email") or "Not set yet") + '</b>.</p>'
+             + f("admin/credentials", "Save Admin login",
+                 '<label>Admin email<input name="admin_email" type="email" required value="' + esc(v.get("admin_email") or "") + '" placeholder="admin@example.com"></label>'
+                 '<label>New Admin password (optional, min 8 chars)<input name="new_password" type="password" minlength="8" autocomplete="new-password"></label>'
+                 '<label>Current Admin password (required)<input name="current_password" type="password" autocomplete="current-password" required></label>')
+             + '</section>')
+
     html += ('<section><h2>Admin · Manage App Users</h2>'
              '<p>Add email and password credentials for people allowed to use Library &amp; Auto-Categorize pages. Passwords are stored salted &amp; hashed inside the encrypted vault.</p>'
              + f("admin/users/add", "Add user account",
@@ -336,7 +345,8 @@ def dashboard_settings(hub, nav):
     return page("Settings & Admin", html, nav=nav, active_path="/settings")
 
 
-def build(client, origin, password, secret, directory, store=None):
+def build(client, origin, password, secret, directory, store=None, admin_email=""):
+    admin_email = (admin_email or "").strip().casefold()
     if store is None:
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     sp.REDIRECT = origin + "/callback"
@@ -401,11 +411,9 @@ def build(client, origin, password, secret, directory, store=None):
                     return message("Too many attempts. Wait five minutes.",429)
                 email_in = data.get("email", "").strip().casefold()
                 pw_in = data.get("password", "")
-                if not email_in or email_in == "admin":
-                    if not secrets.compare_digest(password.encode(), pw_in.encode()):
-                        attempts.append(now)
-                        return message("Check the admin dashboard password.", 401)
-                    role, user_email = "admin", "admin"
+                matched_admin = hub.verify_admin(email_in, pw_in, admin_email, password)
+                if matched_admin:
+                    role, user_email = "admin", matched_admin
                 else:
                     user_email = hub.verify_user(email_in, pw_in)
                     if not user_email:
@@ -444,8 +452,13 @@ def build(client, origin, password, secret, directory, store=None):
                 return Response(status_code=401, headers=HEADERS)
             if not get:
                 return message("Please sign in again.",401)
-            return page("Sign in",'<section><h2>Sign in to Mixport</h2><p>Users added by the Admin sign in with email and password. Leave email blank to sign in as Admin with the dashboard password.</p>'
-                        '<form method="post" action="/login"><label>Email (leave blank for Admin)<input name="email" type="email" autocomplete="username" placeholder="user@example.com (or blank for Admin)"></label>'
+            has_admin_email = bool(hub.view.get("admin_email") or admin_email)
+            email_req = "required" if has_admin_email else ""
+            hint = ("Sign in with your Email and Password (Admin or User account)." if has_admin_email else
+                    "Users sign in with email and password. Leave email blank for initial Admin sign-in using the dashboard password.")
+            ph = "you@example.com" if has_admin_email else "user@example.com (or blank for initial Admin)"
+            return page("Sign in",f'<section><h2>Sign in to Mixport</h2><p>{hint}</p>'
+                        f'<form method="post" action="/login"><label>Email<input name="email" type="email" autocomplete="username" placeholder="{ph}" {email_req}></label>'
                         '<label>Password<input name="password" type="password" autocomplete="current-password" required></label><button>Sign in</button></form></section>')
         csrf, role, user_email = session[1], session[2], session[3]
         nav = {"csrf": csrf, "role": role, "email": user_email}
@@ -479,15 +492,30 @@ def build(client, origin, password, secret, directory, store=None):
             attempts[:] = [t for t in attempts if t > now - 300]
             if len(attempts) >= 8:
                 return message("Too many password attempts. Wait five minutes.", 429)
-            if not secrets.compare_digest(password.encode(), data.get("admin_password", "").encode()):
+            if not hub.verify_admin_password(data.get("admin_password", ""), password):
                 attempts.append(now)
                 return message("Check the admin dashboard password.", 401)
             sessions.pop(cookie, None)
             new_sid = secrets.token_urlsafe(32)
-            sessions[new_sid] = (now + 43200, secrets.token_urlsafe(32), "admin", "admin")
+            active_admin = hub.view.get("admin_email") or admin_email or "admin"
+            sessions[new_sid] = (now + 43200, secrets.token_urlsafe(32), "admin", active_admin)
             response = go("/settings")
             response.set_cookie(COOKIE, new_sid, secure=True, httponly=True, samesite="lax", max_age=43200)
             return response
+        if path == "/admin/credentials":
+            if role != "admin":
+                return message("Admin login required.", 403)
+            attempts[:] = [t for t in attempts if t > now - 300]
+            if len(attempts) >= 8:
+                return message("Too many password attempts. Wait five minutes.", 429)
+            if not hub.verify_admin_password(data.get("current_password", ""), password):
+                attempts.append(now)
+                return message("Enter your current Admin password to update Admin login.", 401)
+            new_email = data.get("admin_email", "").strip().casefold()
+            error = hub.submit("set_admin", {"email": new_email, "password": data.get("new_password", "")}, data.get("revision", ""))
+            if not error and new_email:
+                sessions[cookie] = (session[0], csrf, "admin", new_email)
+            return message(error, 409) if error else go("/settings")
         if path in ("/admin/users/add", "/admin/users/remove"):
             if role != "admin":
                 return message("Admin login required for user management.", 403)
@@ -507,7 +535,7 @@ def build(client, origin, password, secret, directory, store=None):
                 attempts[:] = [t for t in attempts if t > now - 300]
                 if len(attempts) >= 8:
                     return message("Too many password attempts. Wait five minutes.", 429)
-                if not secrets.compare_digest(password.encode(), data.get("admin_password", "").encode()):
+                if not hub.verify_admin_password(data.get("admin_password", ""), password):
                     attempts.append(now)
                     return message("Enter your admin password to change the developer app.", 401)
             cid = data.get("client",hub.view["client"]).strip().lower()
@@ -574,9 +602,10 @@ def main():
     if min(len(password),len(secret)) < 32 or password==secret:
         raise SystemExit("Use two separate random secrets of at least 32 characters each.")
     mongo_uri = os.getenv("MONGODB_URI", "").strip()
+    admin_email = os.getenv("SYNC_ADMIN_EMAIL", "").strip().casefold()
     store = sp.MongoState(mongo_uri) if mongo_uri else None
     directory = Path(os.getenv("SYNC_DATA_DIR") or ("/tmp/mixport" if store else "/var/data/mixport"))
-    app = build(cid,origin,password,secret,directory,store=store)
+    app = build(cid,origin,password,secret,directory,store=store,admin_email=admin_email)
     uvicorn.run(app,host=os.getenv("BIND_HOST","127.0.0.1"),port=int(os.getenv("PORT") or 10000),
                 access_log=False,proxy_headers=False)
 

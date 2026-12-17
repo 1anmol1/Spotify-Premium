@@ -368,6 +368,27 @@ class Tests(unittest.TestCase):
                     time.sleep(.02)
                 self.assertIn("Sign in to Mixport", user_c.get("/").text)
 
+            # Admin configures Admin Email + Password; login now requires Email + Password
+            set_res = admin_c.post("/admin/credentials", data={
+                "nonce": nonce,
+                "revision": website.state.hub.view["rev"],
+                "admin_email": "boss@example.com",
+                "new_password": "AdminCustomPass9!",
+                "current_password": self.passwd,
+            })
+            self.assertEqual(set_res.status_code, 200)
+            for _ in range(50):
+                if website.state.hub.view["admin_email"] == "boss@example.com":
+                    break
+                time.sleep(.02)
+            self.assertNotIn("AdminCustomPass9!", json.dumps(website.state.hub.data))
+            with TestClient(website, base_url=base, headers={"Origin": base}) as boss_c:
+                # Blank email rejected once admin email is configured
+                self.assertEqual(boss_c.post("/login", data={"password": "AdminCustomPass9!"}).status_code, 401)
+                ok_boss = boss_c.post("/login", data={"email": "boss@example.com", "password": "AdminCustomPass9!"})
+                self.assertEqual(ok_boss.status_code, 200)
+                self.assertIn("boss@example.com", ok_boss.text)
+
 
 if __name__=="__main__":
     unittest.main()

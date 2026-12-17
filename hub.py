@@ -14,7 +14,7 @@ def stamp(epoch=None):
 def blank(client):
     return {"client": client, "active": None, "next": None, "auto": False, "smart": True, "rules": "",
             "prefix": "Mixport likes " + secrets.token_hex(12) + " / ", "genres": {},
-            "snapshot": None, "copies": {}, "merge": {}, "preview": {}, "users": {}, "last": ""}
+            "snapshot": None, "copies": {}, "merge": {}, "preview": {}, "users": {}, "admin_auth": {}, "last": ""}
 
 
 def hash_password(password, salt_hex=None):
@@ -79,6 +79,7 @@ class Hub:
         view["next_smart"] = bool(dest.get("smart", True))
         view["next_rules"] = dest.get("rules", "")
         view["users"] = sorted((d.get("users") or {}).keys())
+        view["admin_email"] = (d.get("admin_auth") or {}).get("email", "")
         for key in ("active", "next"):
             a = d[key]
             view[key] = (a["label"], a["client"][-6:], a.get("avatar", "")) if a else None
@@ -167,6 +168,25 @@ class Hub:
                     self.busy = not self.jobs.empty()
                 arg = None
 
+    def verify_admin_password(self, pw_in, env_password):
+        auth = self.data.get("admin_auth") or {}
+        if auth.get("hash") and auth.get("salt"):
+            _, digest = hash_password(pw_in or "", auth["salt"])
+            if secrets.compare_digest(digest, auth["hash"]):
+                return True
+        return secrets.compare_digest((env_password or "").encode(), (pw_in or "").encode())
+
+    def verify_admin(self, email_in, pw_in, env_email, env_password):
+        norm = (email_in or "").strip().casefold()
+        cfg = ((self.data.get("admin_auth") or {}).get("email") or env_email or "").strip().casefold()
+        if cfg:
+            if norm != cfg:
+                return ""
+            return cfg if self.verify_admin_password(pw_in, env_password) else ""
+        if norm in ("", "admin") and self.verify_admin_password(pw_in, env_password):
+            return "admin"
+        return ""
+
     def verify_user(self, email, password):
         norm = (email or "").strip().casefold()
         record = (self.data.get("users") or {}).get(norm)
@@ -199,6 +219,23 @@ class Hub:
             self.publish()
             self.status = "Local connections and library data erased."
             sp.GATE.cancelled = False
+            return
+        if job == "set_admin":
+            email = ((arg or {}).get("email") or "").strip().casefold()
+            pw = (arg or {}).get("password") or ""
+            if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) or email == "admin":
+                raise sp.StopSync("Enter a valid admin email address.")
+            if email in (d.get("users") or {}):
+                raise sp.StopSync("That email belongs to a standard user. Remove it from users first.")
+            auth = dict(d.get("admin_auth") or {})
+            auth["email"] = email
+            if pw:
+                if len(pw) < 8:
+                    raise sp.StopSync("Admin password must be at least 8 characters.")
+                salt, digest = hash_password(pw)
+                auth["salt"], auth["hash"] = salt, digest
+            d["admin_auth"] = auth
+            self.status = f"Admin login updated for {email}."
             return
         if job == "add_user":
             email = ((arg or {}).get("email") or "").strip().casefold()
@@ -426,6 +463,7 @@ class Hub:
                      smart=dest.get("smart", before.get("smart", True)),
                      preview=dest.get("preview", {}),
                      users=before.get("users", {}),
+                     admin_auth=before.get("admin_auth", {}),
                      last=stamp())
         if dest.get("genres"):
             for key in ("prefix", "genres", "creating"):
