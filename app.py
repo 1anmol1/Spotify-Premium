@@ -167,7 +167,7 @@ def render_canvas(side, acct, preview, csrf, rev, has_other):
     sync_act = "sync" if side == "active" else "sync_target"
 
     head = (f'<div class="canvas-head"><div class="acct-top">{collapse_btn}{avatar_html(acct[2] if len(acct)>2 else "", acct[0])}'
-            f'<div class="acct-id"><span class="role-tag">{badge}</span><strong>{esc(role)} · {esc(acct[0])}</strong>'
+            f'<div class="acct-id"><span class="role-tag">{badge}</span><strong data-tip="{esc(role)} · {esc(acct[0])}">{esc(role)} · {esc(acct[0])}</strong>'
             f'<small>App …{esc(acct[1])}</small></div></div>'
             f'<div class="head-actions">'
             f'<button type="button" class="pill-btn toggle-create" data-side="{side}" data-tip="Create playlist">+</button>'
@@ -182,11 +182,12 @@ def render_canvas(side, acct, preview, csrf, rev, has_other):
                 f'<input type="search" class="canvas-search" data-side="{side}" placeholder="Search in Your Library…"></div>')
 
     liked_dur = _fmt_total_dur(liked)
-    liked_group = (f'<div class="pl-group is-open" data-group="__liked__" data-side="{side}">'
-                   f'<div class="pl-row is-selected drop-slot" data-toggle="__liked__" data-open-center="1" data-side="{side}" '
+    liked_cls = "pl-row is-selected drop-slot" if side == "active" else "pl-row drop-slot"
+    liked_group = (f'<div class="pl-group{" is-open" if side == "active" else ""}" data-group="__liked__" data-side="{side}">'
+                   f'<div class="{liked_cls}" data-toggle="__liked__" data-open-center="1" data-side="{side}" '
                    f'data-title="Liked Songs" data-owner="{esc(acct[0])}" data-count="{likes_total}" data-dur="{esc(liked_dur)}" data-owned="0" data-cover="" '
                    f'data-drop-side="{side}" data-drop-target="__liked__" data-search="liked songs">'
-                   f'<button type="button" class="chev" data-tip="Expand or minimize songs" aria-expanded="true">▾</button>'
+                   f'<button type="button" class="chev" data-tip="Expand or minimize songs" aria-expanded="{"true" if side == "active" else "false"}">{"▾" if side == "active" else "▸"}</button>'
                    f'<span class="heart-tile" aria-hidden="true">♥</span>'
                    f'<div class="pl-meta"><strong>Liked Songs</strong><small>📌 Playlist · {likes_total} songs</small></div></div>'
                    f'<div class="inline-songs"><div class="inline-inner">{render_table(liked, "__liked__", side, has_other)}</div></div></div>')
@@ -197,41 +198,57 @@ def render_canvas(side, acct, preview, csrf, rev, has_other):
         pid = esc(p.get("id", ""))
         raw_name = p.get("name", "Playlist")
         pname = esc(raw_name)
+        is_genre_pl = raw_name.startswith(("Generes · ", "Liked · "))
+        display_name = esc(raw_name.split(" · ", 1)[1]) if is_genre_pl and " · " in raw_name else pname
         powner = esc(p.get("owner_name") or ("You" if p.get("owned") else "Spotify"))
         pcount = p.get("count") if p.get("count") is not None else len(p.get("tracks") or [])
         pdur = _fmt_total_dur(p.get("tracks") or [])
         pcover = esc(p.get("cover", ""))
-        cnt_str = f" · {pcount} songs"
+        sub_label = f"Genre · {pcount} songs" if is_genre_pl else f"Playlist · {powner} · {pcount} songs"
         move_btn = (f'<button type="button" class="mini-move" data-move-kind="playlist" data-move-id="{pid}" '
                     f'data-move-side="{side}" data-tip="Transfer playlist to opposite account">{arrow}</button>' if has_other else "")
         drop_attr = f' data-drop-side="{side}" data-drop-target="{pid}"' if p.get("owned") else ""
         tracks_html = render_table(p.get("tracks") or [], pid, side, has_other, owned_pl=bool(p.get("owned")))
         item_html = (
-            f'<div class="pl-group" data-group="{pid}" data-side="{side}">'
+            f'<div class="pl-group{" is-genre-item" if is_genre_pl else ""}" data-group="{pid}" data-side="{side}">'
             f'<div class="pl-row drop-slot" draggable="true" data-kind="playlist" data-id="{pid}" data-side="{side}" '
             f'data-toggle="{pid}" data-open-center="1" data-title="{pname}" data-owner="{powner}" data-count="{pcount}" data-dur="{esc(pdur)}" data-owned="{"1" if p.get("owned") else "0"}" data-cover="{pcover}" '
-            f'{drop_attr} data-search="{esc(pname.lower())}">'
+            f'{drop_attr} data-search="{esc(raw_name.lower())}">'
             f'<button type="button" class="chev" data-tip="Expand or minimize songs" aria-expanded="false">▸</button>'
             f'{cover_html(p.get("cover"), "pl-thumb")}'
-            f'<div class="pl-meta"><strong>{pname}</strong><small>Playlist · {powner}{cnt_str}</small></div>'
+            f'<div class="pl-meta"><strong>{display_name}</strong><small>{sub_label}</small></div>'
             f'{move_btn}</div>'
             f'<div class="inline-songs"><div class="inline-inner">{tracks_html}</div></div></div>'
         )
-        if raw_name.startswith(("Generes · ", "Liked · ")):
+        if is_genre_pl:
             genre_pl_groups.append(item_html)
         else:
             pl_groups.append(item_html)
 
-    folder_html = ""
-    if genre_pl_groups:
-        folder_html = (
-            f'<div class="pl-group folder-group" data-group="__generes__" data-side="{side}">'
-            f'<div class="pl-row" data-toggle="__generes__" data-side="{side}" data-search="generes folder">'
-            f'<button type="button" class="chev" data-tip="Expand or minimize Generes folder" aria-expanded="false">▸</button>'
-            f'<span class="folder-tile" aria-hidden="true">📁</span>'
-            f'<div class="pl-meta"><strong>Generes</strong><small>Folder · {len(genre_pl_groups)} playlists</small></div></div>'
-            f'<div class="inline-songs"><div class="inline-inner folder-inner">{"".join(genre_pl_groups)}</div></div></div>'
-        )
+    folder_create = form(
+        csrf,
+        "create_playlist",
+        "+ Add",
+        '<input type="hidden" name="revision" value="' + rev + '">'
+        f'<input type="hidden" name="side" value="{side}"><input type="hidden" name="in_generes" value="1">'
+        '<input name="name" maxlength="80" required placeholder="Add genre (e.g. Phonk)…">',
+        kind="pill-btn",
+        attrs='class="folder-create" data-tip="Create missing genre playlist inside Generes folder"',
+    )
+    folder_body = (
+        "".join(genre_pl_groups)
+        if genre_pl_groups
+        else '<div class="folder-empty">No genre playlists yet — add one below or run Auto-Categorize.</div>'
+    )
+    folder_open = bool(genre_pl_groups)
+    folder_html = (
+        f'<div class="pl-group folder-group{" is-open" if folder_open else ""}" data-group="__generes__" data-side="{side}">'
+        f'<div class="pl-row" data-toggle="__generes__" data-side="{side}" data-search="generes folder">'
+        f'<button type="button" class="chev" data-tip="Expand or minimize Generes folder" aria-expanded="{"true" if folder_open else "false"}">{"▾" if folder_open else "▸"}</button>'
+        f'<span class="folder-tile" aria-hidden="true">📁</span>'
+        f'<div class="pl-meta"><strong>Generes</strong><small>Folder · {len(genre_pl_groups)} genre playlists</small></div></div>'
+        f'<div class="inline-songs"><div class="inline-inner folder-inner">{folder_body}{folder_create}</div></div></div>'
+    )
 
     return (f'<div class="canvas drop-canvas pane-{side}" data-canvas="{side}" data-drop-side="{side}" data-drop-target="__liked__">'
             f'{head}<div class="pane-body">{create_box}{lib_head}<div class="pl-list">{liked_group}{folder_html}{"".join(pl_groups)}</div></div></div>')
@@ -256,11 +273,11 @@ def render_center_stage(v, csrf, has_both):
             f'<div id="center-playlist-view">'
             f'<div class="center-hero">'
             f'<div id="cs-cover" class="cs-cover"><span class="heart-tile big-cover" aria-hidden="true">♥</span></div>'
-            f'<div class="cs-head-info"><span id="cs-kind" class="role-tag">Liked Songs</span>'
+            f'<div class="cs-head-info"><span id="cs-kind" class="role-tag">Old account · Liked Songs</span>'
             f'<h2 id="cs-title">Liked Songs</h2>'
             f'<p id="cs-meta" class="note">{esc(meta)}</p></div></div>'
             f'<div class="cs-toolbar">'
-            f'<form class="inline-form" action="/sync" method="post"><input type="hidden" name="nonce" value="{csrf}"><input type="hidden" name="revision" value="{v["rev"]}"><button class="play-btn" data-tip="Refresh playlist tracks and covers">↻</button></form>'
+            f'<form id="cs-sync-form" class="inline-form" action="/sync" method="post"><input type="hidden" name="nonce" value="{csrf}"><input type="hidden" name="revision" value="{v["rev"]}"><button class="play-btn" data-tip="Refresh playlist tracks and covers">↻</button></form>'
             f'<button type="button" id="cs-rename-btn" class="pill-btn sub" hidden data-tip="Rename selected playlist">✎ Name &amp; details</button>'
             f'<div class="view-switch" role="group" aria-label="View mode">'
             f'<button type="button" class="pill-btn view-mode is-active" data-mode="list" data-tip="Show cover art and artists">List</button>'
@@ -824,7 +841,7 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
             }
             error = hub.submit("move", payload, data.get("revision", ""))
         elif path == "/create_playlist":
-            payload = {"side": data.get("side", "active"), "name": data.get("name", "")}
+            payload = {"side": data.get("side", "active"), "name": data.get("name", ""), "in_generes": data.get("in_generes") == "1"}
             error = hub.submit("create_playlist", payload, data.get("revision", ""))
         elif path == "/rename_playlist":
             payload = {"side": data.get("side", "active"), "pid": data.get("pid", ""), "name": data.get("name", "")}

@@ -443,6 +443,12 @@ class Tests(unittest.TestCase):
         self.h.perform("insights", {"side": "active"})
         self.assertEqual(self.h.data["insights"]["top_artists"][0]["name"], "Example Band")
 
+        # Create genre directly inside Generes folder if missing, and skip duplicate on second attempt
+        self.h.perform("create_playlist", {"side": "active", "name": "Jazz", "in_generes": True})
+        self.assertTrue(any(p["name"] == "Generes · Jazz" for p in self.old.playlists.values()))
+        self.h.perform("create_playlist", {"side": "active", "name": "Jazz", "in_generes": True})
+        self.assertIn("duplicate prevented", self.h.status)
+
         # UI pages check: 3-pane Spotify workspace, song detail view, rename playlist, privacy policy
         self.h.perform("rename_playlist", {"side": "active", "pid": "mylist", "name": "Gym Mix"})
         self.assertEqual(self.old.playlists["mylist"]["name"], "Gym Mix")
@@ -461,6 +467,7 @@ class Tests(unittest.TestCase):
             self.assertIn("view-mode", home.text)
             self.assertIn("inline-songs", home.text)
             self.assertIn("folder-group", home.text)
+            self.assertIn("folder-create", home.text)
             self.assertIn("data-tip=", home.text)
             genres = c.get("/genres")
             self.assertEqual(genres.status_code, 200)

@@ -341,17 +341,20 @@ class Hub:
         if job == "create_playlist":
             side = (arg or {}).get("side", "active")
             name = (arg or {}).get("name", "")
+            in_generes = bool((arg or {}).get("in_generes"))
             acct = dest if (side == "next" and dest) else active
             api, profile = self.open(acct)
-            self.step(45, "Creating playlist…")
-            pl, created = sp.create_playlist_unique(api, profile, name)
+            self.step(45, "Creating genre playlist…" if in_generes else "Creating playlist…")
+            pl, created = sp.create_playlist_unique(api, profile, name, in_generes=in_generes)
+            if in_generes:
+                (dest if acct is dest else d)["allow_generes"] = True
             self.step(80, "Refreshing library…")
             prev = sp.preview_library(api, profile)
             if acct is dest:
                 dest["preview"] = prev
             else:
                 d["preview"] = prev
-            self.status = (f"Created playlist '{pl['name']}'." if created else f"Playlist '{pl['name']}' already exists — duplicate prevented.")
+            self.status = (f"Created playlist '{pl['name']}'." if created else f"Playlist '{pl['name']}' already exists in Generes — duplicate prevented.")
             d["last"] = stamp()
             return
         if job == "rename_playlist":

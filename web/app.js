@@ -1,29 +1,35 @@
 "use strict";
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {
-    const msg = document.createElement("p");
-    msg.textContent = "Installation support is unavailable. Use this dashboard online.";
-    document.querySelector("footer").prepend(msg);
+    const ftr = document.querySelector("footer");
+    if (ftr) {
+      const msg = document.createElement("p");
+      msg.textContent = "Installation support is unavailable. Use this dashboard online.";
+      ftr.prepend(msg);
+    }
   });
 }
 const install = document.querySelector("#install");
 let offer;
-window.addEventListener("beforeinstallprompt", event => {
-  event.preventDefault();
-  offer = event;
-  install.hidden = false;
-});
-install.onclick = async () => {
-  if (!offer) return;
-  const prompt = offer;
-  offer = null;
-  install.hidden = true;
-  await prompt.prompt();
-};
-window.addEventListener("appinstalled", () => { install.hidden = true; });
+if (install) {
+  window.addEventListener("beforeinstallprompt", event => {
+    event.preventDefault();
+    offer = event;
+    install.hidden = false;
+  });
+  install.onclick = async () => {
+    if (!offer) return;
+    const prompt = offer;
+    offer = null;
+    install.hidden = true;
+    await prompt.prompt();
+  };
+  window.addEventListener("appinstalled", () => { install.hidden = true; });
+}
 
 function network() {
-  document.querySelector("#network").hidden = navigator.onLine;
+  const netEl = document.querySelector("#network");
+  if (netEl) netEl.hidden = navigator.onLine;
   document.querySelectorAll("form button").forEach(button => button.disabled = !navigator.onLine);
 }
 network();
@@ -155,9 +161,12 @@ function openPlaylistInCenter(row) {
   const csTitle = document.querySelector("#cs-title");
   const csMeta = document.querySelector("#cs-meta");
   const csCover = document.querySelector("#cs-cover");
+  const csSyncForm = document.querySelector("#cs-sync-form");
   const renameBtn = document.querySelector("#cs-rename-btn");
   const renameBox = document.querySelector("#cs-rename-box");
-  if (csKind) csKind.textContent = pid === "__liked__" ? "Liked Songs" : (owned ? "Private Playlist" : "Playlist");
+  const acctLabel = side === "next" ? "New account" : "Old account";
+  if (csKind) csKind.textContent = `${acctLabel} · ` + (pid === "__liked__" ? "Liked Songs" : (owned ? "Private Playlist" : "Playlist"));
+  if (csSyncForm) csSyncForm.action = side === "next" ? "/sync_target" : "/sync";
   if (csTitle) csTitle.textContent = title;
   if (csMeta) csMeta.textContent = `${owner} · ${count} songs` + (dur ? `, ${dur}` : "");
   if (csCover) {
@@ -222,6 +231,10 @@ function openSongDetail(tr) {
       .map(a => `<div class="artist-pill"><span class="tcover fallback">♪</span><span>${escHtml(a)}</span></div>`).join("");
   }
   if (sdDedupe) sdDedupe.hidden = !(activeSongCtx.dup && activeSongCtx.owned);
+  const moveLikedBtn = document.querySelector("#sd-move-liked");
+  if (moveLikedBtn) {
+    moveLikedBtn.textContent = activeSongCtx.side === "next" ? "♥ Save to Old Liked" : "♥ Save to New Liked";
+  }
 }
 
 const backPlBtn = document.querySelector("#cs-back-pl");
@@ -515,11 +528,13 @@ if (loginForm) {
     if (!text) return;
     activeTarget = el;
     tipEl.textContent = text;
+    tipEl.style.left = "0px";
+    tipEl.style.top = "0px";
     tipEl.style.visibility = "hidden";
     tipEl.hidden = false;
     tipEl.classList.remove("is-open");
 
-    const pad = 8;
+    const pad = 10;
     const vw = document.documentElement.clientWidth || window.innerWidth;
     const vh = document.documentElement.clientHeight || window.innerHeight;
     const tr = el.getBoundingClientRect();

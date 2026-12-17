@@ -254,7 +254,7 @@ def track_card(song, added_at=""):
     }
 
 
-def preview_library(api, profile, limit=25, playlist_items=20):
+def preview_library(api, profile, limit=50, playlist_items=25):
     """Fetch lightweight cover art, counts, and playlist tracks for dashboard display."""
     playlists = []
     res_p = api.call("GET", f"/me/playlists?limit={limit}") or {}
@@ -565,16 +565,27 @@ def remove_duplicate_from_playlist(api, profile, pid, uri):
     return {"removed": 1, "message": f"Removed duplicate song from '{target.get('name', 'playlist')}'."}
 
 
-def create_playlist_unique(api, profile, name):
+def create_playlist_unique(api, profile, name, in_generes=False):
     """Create a private playlist only if no owned playlist with the same name exists."""
     clean = (name or "").strip()[:100]
-    if not clean:
-        raise StopSync("Enter a playlist name.")
-    norm = clean.casefold()
+    if in_generes:
+        for pref in ("generes ·", "generes -", "generes:", "liked ·", "liked -"):
+            if clean.casefold().startswith(pref):
+                clean = clean[len(pref):].strip()
+                break
+        if not clean:
+            raise StopSync("Enter a genre name.")
+        full_name = f"Generes · {clean}"[:100]
+        targets = {clean.casefold(), full_name.casefold(), f"liked · {clean}".casefold()}
+    else:
+        if not clean:
+            raise StopSync("Enter a playlist name.")
+        full_name = clean
+        targets = {clean.casefold()}
     for p in pages(api, "/me/playlists?limit=50"):
-        if p and (p.get("owner") or {}).get("id") == profile["id"] and (p.get("name") or "").strip().casefold() == norm:
+        if p and (p.get("owner") or {}).get("id") == profile["id"] and (p.get("name") or "").strip().casefold() in targets:
             return p, False
-    created = api.call("POST", "/me/playlists", {"name": clean, "description": "Created in Mixport", "public": False})
+    created = api.call("POST", "/me/playlists", {"name": full_name, "description": "Created in Mixport", "public": False})
     return created, True
 
 
@@ -761,7 +772,7 @@ def sync_genres(api, profile, state, commit, progress=None, live=None):
         progress(50, "Checking managed playlists…")
     old_pl_tracks = {pl.get("id"): pl.get("tracks", []) for pl in (state.get("preview") or {}).get("playlists") or []}
     preview_pls = []
-    for p in all_playlists[:20]:
+    for p in all_playlists[:50]:
         pl_id = p["id"]
         owner_obj = p.get("owner") or {}
         owner_id = owner_obj.get("id", "")
@@ -823,13 +834,26 @@ def sync_genres(api, profile, state, commit, progress=None, live=None):
                 registry.pop(key, None)
                 commit()
                 continue
-            pending[key] = True
-            commit()
-            existing = api.call("POST", "/me/playlists", {"name": name[:100], "description": marker, "public": False})
-            pid = existing["id"]
-            registry[key] = record = {"id": pid}
-            pending.pop(key, None)
-            commit()
+            by_name = next((p for p in playlists.values()
+                            if (p.get("name") or "").strip().casefold() == name[:100].casefold()
+                            and (p.get("description") or "") in ("", "Created in Mixport", marker)
+                            and p.get("public") is False), None)
+            if by_name is not None:
+                existing = by_name
+                pid = existing["id"]
+                if existing.get("description") != marker:
+                    api.call("PUT", f"/playlists/{pid}", {"description": marker})
+                    existing["description"] = marker
+                registry[key] = record = {"id": pid}
+                commit()
+            else:
+                pending[key] = True
+                commit()
+                existing = api.call("POST", "/me/playlists", {"name": name[:100], "description": marker, "public": False})
+                pid = existing["id"]
+                registry[key] = record = {"id": pid}
+                pending.pop(key, None)
+                commit()
         elif existing.get("description") != marker or existing.get("public") is not False:
             raise StopSync("Check the privacy and description of your managed playlists.")
         elif name and existing.get("name") != name[:100]:
