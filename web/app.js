@@ -480,3 +480,133 @@ if (loginForm) {
     }
   }
 }
+
+// Long-hold tooltips clamped strictly inside the viewport
+(() => {
+  const tipEl = document.createElement("div");
+  tipEl.id = "mixport-tip";
+  tipEl.className = "mx-tip";
+  tipEl.setAttribute("role", "tooltip");
+  tipEl.hidden = true;
+  document.body.appendChild(tipEl);
+
+  let holdTimer = 0;
+  let fadeTimer = 0;
+  let activeTarget = null;
+  let startX = 0;
+  let startY = 0;
+  let suppressClickUntil = 0;
+
+  const clearTimers = () => {
+    if (holdTimer) { clearTimeout(holdTimer); holdTimer = 0; }
+    if (fadeTimer) { clearTimeout(fadeTimer); fadeTimer = 0; }
+  };
+
+  const hideTip = () => {
+    clearTimers();
+    activeTarget = null;
+    tipEl.classList.remove("is-open");
+    tipEl.hidden = true;
+  };
+
+  const showTip = el => {
+    if (!el || !document.contains(el)) return;
+    const text = (el.getAttribute("data-tip") || "").trim();
+    if (!text) return;
+    activeTarget = el;
+    tipEl.textContent = text;
+    tipEl.style.visibility = "hidden";
+    tipEl.hidden = false;
+    tipEl.classList.remove("is-open");
+
+    const pad = 8;
+    const vw = document.documentElement.clientWidth || window.innerWidth;
+    const vh = document.documentElement.clientHeight || window.innerHeight;
+    const tr = el.getBoundingClientRect();
+    const br = tipEl.getBoundingClientRect();
+
+    let left = tr.left + tr.width / 2 - br.width / 2;
+    left = Math.max(pad, Math.min(left, vw - br.width - pad));
+
+    let top = tr.top - br.height - 8;
+    if (top < pad) top = tr.bottom + 8;
+    top = Math.max(pad, Math.min(top, vh - br.height - pad));
+
+    tipEl.style.left = `${Math.round(left)}px`;
+    tipEl.style.top = `${Math.round(top)}px`;
+    tipEl.style.visibility = "";
+    requestAnimationFrame(() => {
+      if (activeTarget === el) tipEl.classList.add("is-open");
+    });
+  };
+
+  const getTipTarget = node => (node && node.closest ? node.closest("[data-tip]") : null);
+
+  document.addEventListener("pointerover", event => {
+    if (event.pointerType && event.pointerType !== "mouse") return;
+    const el = getTipTarget(event.target);
+    if (!el) return;
+    if (event.relatedTarget && el.contains(event.relatedTarget)) return;
+    hideTip();
+    activeTarget = el;
+    holdTimer = setTimeout(() => {
+      holdTimer = 0;
+      if (activeTarget === el) showTip(el);
+    }, 650);
+  });
+
+  document.addEventListener("pointerout", event => {
+    if (!activeTarget) return;
+    if (event.pointerType && event.pointerType !== "mouse") return;
+    if (event.relatedTarget && activeTarget.contains(event.relatedTarget)) return;
+    hideTip();
+  });
+
+  document.addEventListener("pointerdown", event => {
+    if (event.pointerType === "mouse") {
+      hideTip();
+      return;
+    }
+    const el = getTipTarget(event.target);
+    hideTip();
+    if (!el) return;
+    activeTarget = el;
+    startX = event.clientX;
+    startY = event.clientY;
+    holdTimer = setTimeout(() => {
+      holdTimer = 0;
+      if (activeTarget === el) {
+        suppressClickUntil = Date.now() + 700;
+        showTip(el);
+      }
+    }, 550);
+  }, { passive: true });
+
+  document.addEventListener("pointermove", event => {
+    if (!holdTimer || event.pointerType === "mouse") return;
+    if (Math.hypot(event.clientX - startX, event.clientY - startY) > 10) hideTip();
+  }, { passive: true });
+
+  const endTouch = () => {
+    if (holdTimer) { clearTimeout(holdTimer); holdTimer = 0; }
+    if (!tipEl.hidden) {
+      fadeTimer = setTimeout(hideTip, 1600);
+    }
+  };
+  document.addEventListener("pointerup", endTouch, { passive: true });
+  document.addEventListener("pointercancel", hideTip, { passive: true });
+
+  document.addEventListener("click", event => {
+    if (Date.now() < suppressClickUntil) {
+      event.preventDefault();
+      event.stopPropagation();
+      suppressClickUntil = 0;
+    }
+  }, true);
+
+  window.addEventListener("scroll", hideTip, { capture: true, passive: true });
+  window.addEventListener("resize", hideTip, { passive: true });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape") hideTip();
+  });
+})();
