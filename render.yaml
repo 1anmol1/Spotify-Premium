@@ -7,6 +7,8 @@ services:
     startCommand: python app.py
     healthCheckPath: /health
     envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.10"
       - key: BIND_HOST
         value: "0.0.0.0"
       - key: SPOTIFY_CLIENT_ID
