@@ -28,7 +28,7 @@ HEADERS = {"Cache-Control":"no-store", "Referrer-Policy":"same-origin", "X-Conte
 COOKIE = "__Host-mixport"
 
 
-def page(title, body, code=200, nav=None, active_path="/", auth_mode=False):
+def page(title, body, code=200, nav=None, active_path="/", auth_mode=False, player_bar=""):
     nav_html = ""
     if nav:
         role_badge = '<span class="role-pill is-admin">Admin</span>' if nav["role"] == "admin" else f'<span class="role-pill">{esc(nav["email"])}</span>'
@@ -38,7 +38,7 @@ def page(title, body, code=200, nav=None, active_path="/", auth_mode=False):
             for p, label, tip in (
                 ("/", "Library & Transfer", "Side-by-side Spotify libraries, songs, and transfers"),
                 ("/genres", "Auto-Categorize", "Live single-word genre categorization"),
-                ("/discover", "Discover & Tools", "Similar song finder, Top Tracks, and Library Mix"),
+                ("/discover", "Discover & Tools", "Catalog search, similar songs, Top Tracks, and Library Mix"),
                 ("/settings", "Settings & Admin", "User accounts, Developer API, snapshot, and data controls"),
                 ("/privacy", "Privacy", "Detailed data privacy and security policy"),
             )
@@ -50,7 +50,7 @@ def page(title, body, code=200, nav=None, active_path="/", auth_mode=False):
         if auth_mode else
         f'<main><header><a href="/" class="brand"><img src="/icon-192.png" width="38" height="38" alt="">Mixport</a>'
         f'<div class="hdr-right"><a href="/" class="home-pill" data-tip="Home">⌂</a><button id="install" hidden>Install App</button></div></header>{nav_html}<div id="network" hidden>Offline · reconnect before making changes</div>'
-        f'<h1 class="page-title">{esc(title)}</h1>{body}'
+        f'<h1 class="page-title">{esc(title)}</h1>{body}{player_bar}'
         '<footer><a href="/privacy">Privacy &amp; security</a> · <a href="https://www.spotify.com/account/apps/">Manage Spotify access</a>'
         '<details><summary>Install Mixport as an app</summary>Android · Chrome menu → Add to Home screen → Install.'
         '<br>iPhone · Safari → Share → Add to Home Screen → Open as Web App → Add.</details>'
@@ -105,9 +105,12 @@ def render_table(tracks, list_id, side, has_other, owned_pl=False):
         album = esc(t.get("album", ""))
         added = esc(t.get("added_at", ""))
         dur = esc(t.get("duration", ""))
+        dur_ms = int(t.get("duration_ms") or 0)
         cover = esc(t.get("cover", ""))
         dup = bool(t.get("duplicate"))
         dup_badge = '<span class="dup-badge" data-tip="Duplicate song in playlist">Duplicate</span>' if dup else ""
+        play_btn = f'<button type="button" class="mini-play" data-play-uri="{uri}" data-play-side="{side}" data-tip="Play on active Spotify device">▶</button>' if uri else ""
+        q_btn = f'<button type="button" class="mini-queue" data-queue-uri="{uri}" data-play-side="{side}" data-tip="Add song to Spotify queue">+Q</button>' if uri else ""
         dedupe_btn = (f'<button type="button" class="mini-dedupe" data-dedupe-side="{side}" '
                       f'data-dedupe-pid="{esc(list_id)}" data-dedupe-uri="{uri}" '
                       f'data-tip="Remove duplicate copy">✕</button>' if (dup and owned_pl) else "")
@@ -115,7 +118,7 @@ def render_table(tracks, list_id, side, has_other, owned_pl=False):
                     f'data-move-side="{side}" data-tip="Move song to opposite account">{arrow}</button>' if has_other else "")
         rows.append(
             f'<tr class="track-row{" is-dup" if dup else ""}" draggable="true" data-kind="track" data-id="{uri}" data-side="{side}" '
-            f'data-name="{name}" data-artists="{artists}" data-artist="{artist_attr}" data-album="{album}" data-dur="{dur}" data-cover="{cover}" data-dup="{"1" if dup else "0"}" data-owned="{"1" if owned_pl else "0"}" data-list-id="{esc(list_id)}" '
+            f'data-idx="{idx}" data-name="{name}" data-artists="{artists}" data-artist="{artist_attr}" data-album="{album}" data-date="{added}" data-dur="{dur}" data-dur-ms="{dur_ms}" data-cover="{cover}" data-dup="{"1" if dup else "0"}" data-owned="{"1" if owned_pl else "0"}" data-list-id="{esc(list_id)}" '
             f'data-search="{esc((name + " " + artists + " " + album).lower())}">'
             f'<td class="col-num">{idx}</td>'
             f'<td class="col-title"><div class="tcell">{cover_html(t.get("cover"), "tcover")}'
@@ -124,7 +127,7 @@ def render_table(tracks, list_id, side, has_other, owned_pl=False):
             f'<td class="col-album"><span class="cell-clip">{album}</span></td>'
             f'<td class="col-date">{added}</td>'
             f'<td class="col-dur">{dur}</td>'
-            f'<td class="col-act"><div class="act-wrap">{dedupe_btn}{move_btn}</div></td></tr>'
+            f'<td class="col-act"><div class="act-wrap">{play_btn}{q_btn}{dedupe_btn}{move_btn}</div></td></tr>'
         )
     return ('<div class="table-wrap"><table class="sp-table">'
             '<colgroup><col class="w-num"><col class="w-title"><col class="w-artist"><col class="w-album">'
@@ -228,7 +231,7 @@ def render_canvas(side, acct, preview, csrf, rev, has_other):
         tracks_html = render_table(p.get("tracks") or [], pid, side, has_other, owned_pl=bool(p.get("owned")))
         item_html = (
             f'<div class="pl-group{" is-genre-item" if is_genre_pl else ""}" data-group="{pid}" data-side="{side}">'
-            f'<div class="pl-row drop-slot" draggable="true" data-kind="playlist" data-id="{pid}" data-side="{side}" '
+            f'<div class="pl-row drop-slot" draggable="true" data-kind="playlist" data-id="{pid}" data-uri="{esc(p.get("uri", ""))}" data-side="{side}" '
             f'data-toggle="{pid}" data-open-center="1" data-title="{pname}" data-owner="{powner}" data-count="{pcount}" data-dur="{esc(pdur)}" data-owned="{"1" if p.get("owned") else "0"}" data-cover="{pcover}" '
             f'{drop_attr} data-search="{esc(raw_name.lower())}" data-tip="{display_name} · {pcount} songs">'
             f'<button type="button" class="chev" data-tip="Expand or minimize songs" aria-expanded="false">▸</button>'
@@ -294,8 +297,13 @@ def render_center_stage(v, csrf, has_both):
             f'<h2 id="cs-title">Liked Songs</h2>'
             f'<p id="cs-meta" class="note">{esc(meta)}</p></div></div>'
             f'<div class="cs-toolbar">'
-            f'<form id="cs-sync-form" class="inline-form" action="/sync" method="post"><input type="hidden" name="nonce" value="{csrf}"><input type="hidden" name="revision" value="{v["rev"]}"><button class="play-btn" data-tip="Refresh playlist tracks and covers">↻</button></form>'
+            f'<button type="button" id="cs-play-pl" class="play-btn" data-play-side="active" data-play-context="" data-tip="Play selected playlist on active Spotify device (Premium)">▶</button>'
+            f'<form id="cs-sync-form" class="inline-form" action="/sync" method="post"><input type="hidden" name="nonce" value="{csrf}"><input type="hidden" name="revision" value="{v["rev"]}"><button class="pill-btn sub" data-tip="Refresh playlist tracks and covers">↻ Sync</button></form>'
             f'<button type="button" id="cs-rename-btn" class="pill-btn sub" hidden data-tip="Rename selected playlist">✎ Name &amp; details</button>'
+            f'<button type="button" id="cs-export-csv" class="pill-btn sub" data-tip="Download current song list as CSV">↓ CSV</button>'
+            f'<select id="cs-sort" class="cs-sort" aria-label="Sort tracks" data-tip="Sort playlist tracks">'
+            f'<option value="default">Sort: #</option><option value="title">Title A–Z</option>'
+            f'<option value="artist">Artist A–Z</option><option value="short">Shortest</option><option value="long">Longest</option></select>'
             f'<div class="view-switch" role="group" aria-label="View mode">'
             f'<button type="button" class="pill-btn view-mode is-active" data-mode="list" data-tip="Show cover art and artists">List</button>'
             f'<button type="button" class="pill-btn sub view-mode" data-mode="compact" data-tip="Compact single-line view">Compact</button>'
@@ -314,6 +322,9 @@ def render_center_stage(v, csrf, has_both):
             f'<h2 id="sd-title"></h2>'
             f'<p id="sd-meta" class="note"></p></div></div>'
             f'<div class="cs-toolbar">'
+            f'<button type="button" id="sd-play" class="play-btn" data-tip="Play song on active Spotify device (Premium)">▶</button>'
+            f'<button type="button" id="sd-queue" class="pill-btn sub" data-tip="Add song to Spotify queue">+ Queue</button>'
+            f'<a id="sd-open-spotify" href="https://open.spotify.com/" target="_blank" rel="noopener noreferrer" class="pill-btn sub nav-link-btn" data-tip="Open track directly in Spotify app or web">Open in Spotify ↗</a>'
             f'<button type="button" id="sd-move-liked" class="pill-btn" data-tip="Save song to opposite account Liked Songs">♥ Save to opposite Liked</button>'
             f'<div class="add-pl-wrap"><select id="sd-pl-select" aria-label="Select playlist"><option value="__liked__">Liked Songs</option>{pl_opts}</select>'
             f'<button type="button" id="sd-add-pl" class="pill-btn sub" data-tip="Add song to chosen playlist">+ Add to playlist</button></div>'
@@ -322,6 +333,42 @@ def render_center_stage(v, csrf, has_both):
             f'</div>'
             f'<div class="sd-artists"><h3>Artists</h3><div id="sd-artist-list" class="artist-grid"></div></div>'
             f'</div></div>')
+
+
+def render_player_bar(v, csrf):
+    if not v.get("active"):
+        return ""
+    acct_switch = (
+        '<select id="pl-account" class="pl-acct-sel" aria-label="Playback account" data-tip="Choose which connected Spotify account to control">'
+        '<option value="active">Old account</option><option value="next">New account</option></select>'
+        if v.get("next") else '<input type="hidden" id="pl-account" value="active">'
+    )
+    return (
+        f'<aside id="player-bar" class="player-bar" data-csrf="{csrf}" aria-label="Spotify Connect Playback">'
+        '<div class="pb-left">'
+        '<div id="pb-cover" class="pb-cover"><span class="tcover fallback" aria-hidden="true">♪</span></div>'
+        '<div class="pb-track"><strong id="pb-title">Spotify Connect Player</strong>'
+        '<small id="pb-artist">Press ▶ on a track or click ↻ Sync player</small>'
+        '<div id="pb-note" class="pb-note" hidden></div></div>'
+        '</div>'
+        '<div class="pb-center">'
+        '<div class="pb-controls">'
+        '<button type="button" class="pb-btn pb-sm" data-cmd="shuffle" data-tip="Toggle shuffle">⇄</button>'
+        '<button type="button" class="pb-btn pb-sm" data-cmd="previous" data-tip="Previous track">⏮</button>'
+        '<button type="button" id="pb-toggle" class="pb-btn pb-main" data-cmd="resume" data-tip="Play or pause">▶</button>'
+        '<button type="button" class="pb-btn pb-sm" data-cmd="next" data-tip="Next track">⏭</button>'
+        '<button type="button" class="pb-btn pb-sm" data-cmd="repeat" data-tip="Cycle repeat mode">↻</button>'
+        '</div>'
+        '<div class="pb-prog"><span id="pb-cur">0:00</span><div class="pb-trackbar"><div id="pb-fill" class="pb-fill"></div></div><span id="pb-dur">0:00</span></div>'
+        '</div>'
+        '<div class="pb-right">'
+        f'{acct_switch}'
+        '<select id="pb-device" class="pb-dev-sel" aria-label="Playback device" data-tip="Active Spotify Connect device"><option value="">Auto device</option></select>'
+        '<input id="pb-vol" class="pb-vol" type="range" min="0" max="100" value="70" aria-label="Volume" data-tip="Spotify device volume">'
+        '<button type="button" id="pb-refresh" class="pb-btn pb-sm" data-tip="Refresh now playing and devices">↻</button>'
+        '<a id="pb-open" href="https://open.spotify.com/" target="_blank" rel="noopener noreferrer" class="pb-btn pb-sm nav-link-btn" data-tip="Open in Spotify app">↗</a>'
+        '</div></aside>'
+    )
 
 
 def hero_html(hub, refresh_path="/"):
@@ -389,7 +436,7 @@ def dashboard_library(hub, nav):
                  '<input type="hidden" name="side" value="active">'
                  '<input type="hidden" name="pid" value="">'
                  '<input type="hidden" name="uri" value=""></form>')
-    return page("Your library", html, nav=nav, active_path="/")
+    return page("Your library", html, nav=nav, active_path="/", player_bar=render_player_bar(v, csrf))
 
 
 def dashboard_genres(hub, nav):
@@ -456,7 +503,7 @@ def dashboard_genres(hub, nav):
     html += cat_card("Old / Current Account", v["active"], v["auto"], v.get("smart", True), v.get("allow_generes", False), v.get("include_playlists", False), "enable", "pause", "sync")
     html += cat_card("New / Destination Account", v["next"], v.get("next_auto", False), v.get("next_smart", True), v.get("next_allow_generes", False), v.get("next_include_playlists", False), "enable_target", "pause_target", "sync_target")
     html += '</div></section>'
-    return page("Auto-Categorize", html, nav=nav, active_path="/genres")
+    return page("Auto-Categorize", html, nav=nav, active_path="/genres", player_bar=render_player_bar(v, csrf))
 
 
 def dashboard_discover(hub, nav):
@@ -476,6 +523,33 @@ def dashboard_discover(hub, nav):
     pl_options = '<option value="__liked__">Liked Songs</option>' + "".join(
         f'<option value="{esc(p["id"])}">{esc(p["name"])}</option>' for p in owned_pls
     )
+    s_res = v.get("search_results") or []
+    s_q = v.get("search_query") or ""
+    s_rows = []
+    for r in s_res:
+        r_uri = esc(r.get("uri", ""))
+        play_b = f'<button type="button" class="mini-play" data-play-uri="{r_uri}" data-play-side="active" data-tip="Play song (Premium)">▶</button>'
+        q_b = f'<button type="button" class="mini-queue" data-queue-uri="{r_uri}" data-play-side="active" data-tip="Queue song">+Q</button>'
+        add_b = f("discover/add_rec", "+ Add", '<input type="hidden" name="uri" value="' + r_uri + '">', kind="pill-btn", attrs='data-tip="Save track to destination account"')
+        s_rows.append(
+            f'<tr><td><div class="tcell">{cover_html(r.get("cover"), "tcover")}'
+            f'<div class="tmeta"><strong>{esc(r.get("name",""))}</strong><small>{esc(r.get("artists",""))}</small></div></div></td>'
+            f'<td class="col-album"><span class="cell-clip">{esc(r.get("album",""))}</span></td>'
+            f'<td class="col-dur">{esc(r.get("duration",""))}</td>'
+            f'<td class="col-act"><div class="act-wrap">{play_b}{q_b}{add_b}</div></td></tr>'
+        )
+    html += ('<details class="acc-panel" open><summary><span class="sum-arrow">▾</span> Search Spotify Catalog</summary>'
+             '<p class="note">Search Spotify tracks directly (official Search API, up to 10 results), play or queue them, or add them to your destination library.</p>'
+             + f("discover/search", "Search catalog",
+                 f'<label>Song or artist<input name="q" maxlength="80" required value="{esc(s_q)}" placeholder="Search songs or artists…"></label>',
+                 attrs='data-tip="Search Spotify tracks cleanly within Personal API limits"'))
+    if s_rows:
+        html += ('<div class="table-wrap"><table class="sp-table">'
+                 '<colgroup><col class="w-title"><col class="w-album"><col class="w-dur"><col class="w-act"></colgroup>'
+                 '<thead><tr><th>Song</th><th class="col-album">Album</th><th class="col-dur">⏱</th><th class="col-act"></th></tr></thead>'
+                 f'<tbody>{"".join(s_rows)}</tbody></table></div>')
+    html += '</details>'
+
     recs = v.get("recommendations") or []
     rec_rows = []
     for r in recs:
@@ -521,7 +595,7 @@ def dashboard_discover(hub, nav):
     html += ('<details class="acc-panel"><summary><span class="sum-arrow">▾</span> Merge Songs into Library Mix</summary>'
              '<p class="note">Combine Liked Songs and owned playlists into one private <b>Library mix</b> playlist (1–10,000 tracks, skips episodes).</p>'
              + f("merge", "Update Library mix", attrs='data-tip="Deduplicate all track IDs into one private Library mix playlist"') + '</details>')
-    return page("Discover & Tools", html, nav=nav, active_path="/discover")
+    return page("Discover & Tools", html, nav=nav, active_path="/discover", player_bar=render_player_bar(v, csrf))
 
 
 def dashboard_settings(hub, nav):
@@ -537,7 +611,7 @@ def dashboard_settings(hub, nav):
                  + form(csrf, "admin/unlock", "Unlock Admin session",
                         '<label>Admin dashboard password<input name="admin_password" type="password" autocomplete="current-password" required></label>')
                  + '</section>')
-        return page("Settings & Admin", html, nav=nav, active_path="/settings")
+        return page("Settings & Admin", html, nav=nav, active_path="/settings", player_bar=render_player_bar(v, csrf))
 
     users_list = v.get("users") or []
     user_rows = "".join(
@@ -580,7 +654,7 @@ def dashboard_settings(hub, nav):
              '<p>Remove all local/database Spotify connections, user accounts, rules, snapshots, and state.</p>'
              + f("erase", "Disconnect and erase", '<label>Type ERASE<input name="decision" required pattern="ERASE"></label>', "danger")
              + '</section>')
-    return page("Settings & Admin", html, nav=nav, active_path="/settings")
+    return page("Settings & Admin", html, nav=nav, active_path="/settings", player_bar=render_player_bar(v, csrf))
 
 
 def build(client, origin, password, secret, directory, store=None, admin_email=""):
@@ -746,6 +820,12 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
         if get:
             if path == "/status":
                 return JSONResponse({"busy": hub.busy, "status": hub.status, "progress": hub.progress, "last": hub.view["last"], "live": hub.live_feed}, headers=HEADERS)
+            if path == "/player/state":
+                side = request.query_params.get("side", "active")
+                if side not in ("active", "next"):
+                    side = "active"
+                st = await run_in_threadpool(hub.player_snapshot, side)
+                return JSONResponse(st, headers=HEADERS)
             if path not in ("/", "/genres", "/discover", "/settings"):
                 return message("Page unavailable.",404)
             if ticket in confirms:
@@ -843,6 +923,22 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 "include_playlists": data.get("include_playlists") == "1",
             }
             error = hub.submit(path[1:], payload, data.get("revision", ""))
+        elif path == "/discover/search":
+            error = hub.submit("search_catalog", {"q": data.get("q", "")}, data.get("revision", ""))
+        elif path == "/player/command":
+            side = data.get("side", "active")
+            if side not in ("active", "next"):
+                side = "active"
+            cmd = data.get("cmd", "")
+            arg = {
+                "uri": data.get("uri", ""),
+                "context_uri": data.get("context_uri", ""),
+                "device_id": data.get("device_id", ""),
+                "state": (data.get("state") == "1" if cmd == "shuffle" else data.get("state", "")),
+                "volume": data.get("volume", "70"),
+            }
+            res = await run_in_threadpool(hub.player_act, side, cmd, arg)
+            return JSONResponse(res, headers=HEADERS)
         elif path == "/discover/recommend":
             error = hub.submit("recommend", None, data.get("revision", ""))
         elif path == "/discover/add_rec":

@@ -80,6 +80,8 @@ class Hub:
         view["include_playlists"] = bool(d.get("include_playlists", False))
         view["genre_summary"] = d.get("genre_summary") or []
         view["recommendations"] = d.get("recommendations") or []
+        view["search_results"] = d.get("search_results") or []
+        view["search_query"] = d.get("search_query") or ""
         view["insights"] = d.get("insights") or {}
         view["incomplete"] = d.get("incomplete", False)
         view["preview"] = d.get("preview") or {}
@@ -133,7 +135,7 @@ class Hub:
                 if time.monotonic() < self.last_click + 15 and self.last_click:
                     return "Wait 15 seconds between manual jobs."
                 self.last_click = time.monotonic()
-            elif job in ("move", "create_playlist", "dedupe_playlist", "add_rec", "rename_playlist"):
+            elif job in ("move", "create_playlist", "dedupe_playlist", "add_rec", "rename_playlist", "search_catalog"):
                 if time.monotonic() < self.last_click + 2 and self.last_click:
                     return "Wait a moment before the next move."
                 self.last_click = time.monotonic()
@@ -420,6 +422,15 @@ class Hub:
             self.open(dest)
             self.promote(dest)
             return
+        if job == "search_catalog":
+            q = (arg or {}).get("q", "")
+            self.step(50, "Searching Spotify catalog…")
+            items = sp.search_catalog(self.open(active)[0], q)
+            d["search_results"] = items
+            d["search_query"] = q
+            self.status = f"Found {len(items)} catalog matches for '{q}'."
+            d["last"] = stamp()
+            return
         if job == "recommend":
             src_api, _ = self.open(active)
             dst_acct = dest or active
@@ -459,6 +470,8 @@ class Hub:
             else:
                 res = sp.transfer_item(dst_api, dst_api, dst_profile, "track", uri, target_pid)
                 d["recommendations"] = [r for r in recs if r.get("uri") != uri]
+                if d.get("search_results"):
+                    d["search_results"] = [r for r in d["search_results"] if r.get("uri") != uri]
                 if dest:
                     dest["preview"] = sp.preview_library(dst_api, dst_profile)
                 else:
@@ -571,6 +584,28 @@ class Hub:
                 sp.copy_playlist(api, plan, profile, "mix/"+active["id"], dests, d["merge"], self.save, additive=True)
                 self.status = f"Library mix updated from {len(songs)} unique track IDs. Manual changes are retained."
         d["last"] = stamp()
+
+    def player_snapshot(self, side="active"):
+        d = self.data
+        acct = d.get("next") if (side == "next" and d.get("next")) else d.get("active")
+        if not acct:
+            return {"ok": False, "eligible": False, "active": False, "devices": [], "track": None, "message": "Connect Spotify first."}
+        try:
+            api, _ = self.open(acct)
+            return sp.player_state(api)
+        except (sp.SignInNeeded, sp.StopSync, sp.ApiError) as err:
+            return {"ok": False, "eligible": False, "active": False, "devices": [], "track": None, "message": str(err)}
+
+    def player_act(self, side, cmd, arg=None):
+        d = self.data
+        acct = d.get("next") if (side == "next" and d.get("next")) else d.get("active")
+        if not acct:
+            return {"ok": False, "eligible": False, "active": False, "devices": [], "track": None, "message": "Connect Spotify first."}
+        try:
+            api, _ = self.open(acct)
+            return sp.player_command(api, cmd, arg)
+        except (sp.SignInNeeded, sp.StopSync, sp.ApiError) as err:
+            return {"ok": False, "eligible": False, "active": False, "devices": [], "track": None, "message": str(err)}
 
     def promote(self, dest):
         before = self.data

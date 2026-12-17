@@ -12,11 +12,13 @@ from hub import Hub
 
 class Account:
     def __init__(self,k):
-        self.profile={'account_id':k,'id':k,'display_name':k}
+        self.profile={'account_id':k,'id':k,'display_name':k,'product':'premium'}
         self.items=set()
         self.playlists={}
         self.fail=False
         self.expired=False
+        self.playing=None
+        self.queued=[]
     def add(self,pid,songs,rev):
         self.playlists[pid]={'id':pid,'name':pid,'owner':self.profile,'uri':'spotify:playlist:'+pid,'description':'','public':False,'snapshot_id':str(rev),'songs':songs}
     def call(self,m,url,body=None):
@@ -65,6 +67,27 @@ class Account:
             return {'items':[{'track':{'uri':'spotify:track:b','name':'Recent Song','artists':[{'name':'Example Band'}],'album':{'name':'Rec'},'duration_ms':180000},'played_at':'2026-12-17T10:00:00Z'}]}
         if p=='/me/player/currently-playing':
             return {}
+        if p=='/me/player/devices':
+            return {'devices':[{'id':'dev1','name':'Desk PC','type':'Computer','is_active':True,'volume_percent':70}]}
+        if p=='/me/player/play':
+            uri = (body or {}).get('uris', ['spotify:track:a'])[0] if (body or {}).get('uris') else 'spotify:track:a'
+            self.playing = {'is_playing':True,'shuffle_state':False,'repeat_state':'off','progress_ms':12000,
+                            'device':{'id':'dev1','name':'Desk PC','volume_percent':70},
+                            'item':{'uri':uri,'name':'Playing Track','artists':[{'name':'Example Band'}],'album':{'name':'Mix'},'duration_ms':180000}}
+            return {}
+        if p=='/me/player/pause':
+            if self.playing:
+                self.playing['is_playing'] = False
+            return {}
+        if p=='/me/player/queue':
+            self.queued.append(q.get('uri', [''])[0])
+            return {}
+        if p in ('/me/player/next', '/me/player/previous', '/me/player/shuffle', '/me/player/repeat', '/me/player/volume'):
+            return {}
+        if p=='/me/player':
+            if m=='PUT':
+                return {}
+            return self.playing
         if p.startswith('/playlists/'):
             pl=self.playlists[p.split('/')[2]]
             if m=='PUT': pl.update(body)
@@ -456,6 +479,7 @@ class Tests(unittest.TestCase):
         base = "https://example.test"
         website = app.build(self.client, base, self.passwd, self.key, self.root)
         website.state.hub.data = self.h.data
+        website.state.hub.open = self.h.open
         website.state.hub.publish()
         with TestClient(website, base_url=base, headers={"Origin": base}) as c:
             home = c.post("/login", data={"password": self.passwd})
@@ -468,7 +492,28 @@ class Tests(unittest.TestCase):
             self.assertIn("inline-songs", home.text)
             self.assertIn("folder-group", home.text)
             self.assertIn("folder-create", home.text)
+            self.assertIn("player-bar", home.text)
+            self.assertIn("cs-play-pl", home.text)
+            self.assertIn("cs-sort", home.text)
+            self.assertIn("cs-export-csv", home.text)
+            self.assertIn("sd-open-spotify", home.text)
             self.assertIn("data-tip=", home.text)
+            # Test Free account playback eligibility + Premium playback + catalog search
+            self.old.profile["product"] = "free"
+            free_st = c.get("/player/state").json()
+            self.assertFalse(free_st["eligible"])
+            self.assertIn("Premium", free_st["message"])
+            self.old.profile["product"] = "premium"
+            nonce = re.search('name="nonce" value="([^"]+)"', home.text)[1]
+            play_res = c.post("/player/command", data={"nonce": nonce, "side": "active", "cmd": "play_track", "uri": track("a")}).json()
+            self.assertTrue(play_res["ok"])
+            self.assertTrue(play_res["is_playing"])
+            self.assertEqual(play_res["track"]["name"], "Playing Track")
+            q_res = c.post("/player/command", data={"nonce": nonce, "side": "active", "cmd": "queue", "uri": track("b")}).json()
+            self.assertTrue(q_res["ok"])
+            self.assertEqual(self.old.queued, [track("b")])
+            srch = self.h.perform("search_catalog", {"q": "Similar Beat"})
+            self.assertEqual(self.h.data["search_results"][0]["uri"], "spotify:track:sim1")
             genres = c.get("/genres")
             self.assertEqual(genres.status_code, 200)
             self.assertIn("live-feed", genres.text)
@@ -476,6 +521,7 @@ class Tests(unittest.TestCase):
             discover = c.get("/discover")
             self.assertEqual(discover.status_code, 200)
             self.assertIn("Similar Song Recommendations", discover.text)
+            self.assertIn("Search Spotify Catalog", discover.text)
             privacy = c.get("/privacy")
             self.assertEqual(privacy.status_code, 200)
             self.assertIn("PBKDF2-HMAC-SHA256", privacy.text)

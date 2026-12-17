@@ -11,7 +11,7 @@ from urllib.request import Request, urlopen
 API = "https://api.spotify.com/v1"
 REDIRECT = "http://127.0.0.1:8765/callback"
 SETTINGS = Path("/var/data/mixport")
-READ = "user-read-private user-library-read user-follow-read playlist-read-private playlist-read-collaborative user-top-read user-read-recently-played user-read-currently-playing"
+READ = "user-read-private user-library-read user-follow-read playlist-read-private playlist-read-collaborative user-top-read user-read-recently-played user-read-currently-playing user-read-playback-state user-modify-playback-state user-read-playback-position"
 WRITE = READ + " user-library-modify user-follow-modify playlist-modify-public playlist-modify-private"
 KINDS = {"track": "tracks", "album": "albums", "show": "shows", "episode": "episodes",
          "audiobook": "audiobooks", "artist": "following"}
@@ -986,5 +986,190 @@ def fetch_insights(api):
     except (StopSync, ApiError):
         data["needs_reauth"] = True
     return data
+
+
+def open_spotify_url(uri):
+    """Convert a Spotify track/playlist/album/episode URI to its web link."""
+    parts = (uri or "").split(":")
+    if len(parts) == 3 and parts[0] == "spotify" and parts[1] in ("track", "playlist", "album", "episode", "artist") and re.fullmatch("[a-zA-Z0-9]+", parts[2]):
+        return f"https://open.spotify.com/{parts[1]}/{parts[2]}"
+    return "https://open.spotify.com/"
+
+
+def _safe_devices(api):
+    try:
+        res = api.call("GET", "/me/player/devices") or {}
+        return [
+            {
+                "id": d.get("id", ""),
+                "name": (d.get("name") or "Spotify device")[:40],
+                "type": d.get("type", "Device"),
+                "active": bool(d.get("is_active")),
+                "volume": d.get("volume_percent"),
+            }
+            for d in (res.get("devices") or []) if d and d.get("id")
+        ]
+    except Exception:
+        return []
+
+
+def player_state(api):
+    """Return current Spotify playback state and devices, handling Free/inactive accounts gracefully."""
+    try:
+        me = api.call("GET", "/me") or {}
+        product = (me.get("product") or "").casefold()
+        if product and product != "premium":
+            return {
+                "ok": True,
+                "eligible": False,
+                "active": False,
+                "product": product,
+                "devices": [],
+                "track": None,
+                "message": "Spotify Free account: remote playback control requires Spotify Premium. Use Open in Spotify ↗ instead.",
+            }
+        pb = api.call("GET", "/me/player?additional_types=track,episode")
+        devices = _safe_devices(api)
+        if not pb:
+            return {
+                "ok": True,
+                "eligible": True,
+                "active": False,
+                "devices": devices,
+                "track": None,
+                "message": "Nothing playing right now. Open Spotify on your phone or PC to play.",
+            }
+        item = pb.get("item")
+        card = track_card(item) if item else None
+        if card:
+            card["open_url"] = open_spotify_url(card.get("uri", ""))
+        dev = pb.get("device") or {}
+        return {
+            "ok": True,
+            "eligible": True,
+            "active": True,
+            "is_playing": bool(pb.get("is_playing")),
+            "shuffle": bool(pb.get("shuffle_state")),
+            "repeat": pb.get("repeat_state", "off"),
+            "progress_ms": int(pb.get("progress_ms") or 0),
+            "duration_ms": int((item or {}).get("duration_ms") or 0),
+            "device": {
+                "id": dev.get("id", ""),
+                "name": (dev.get("name") or "")[:40],
+                "volume": dev.get("volume_percent"),
+            },
+            "devices": devices,
+            "track": card,
+            "message": "",
+        }
+    except StopSync:
+        return {
+            "ok": False,
+            "eligible": False,
+            "active": False,
+            "needs_reauth": True,
+            "devices": [],
+            "track": None,
+            "message": "Playback requires Spotify Premium and playback permission. Reconnect your account or use Open in Spotify ↗.",
+        }
+    except ApiError as error:
+        return {
+            "ok": False,
+            "eligible": error.status != 403,
+            "active": False,
+            "devices": _safe_devices(api) if error.status != 403 else [],
+            "track": None,
+            "message": "No active Spotify device found — open Spotify on your phone or PC first." if error.status == 404 else str(error),
+        }
+
+
+def player_command(api, cmd, arg=None):
+    """Control eligible Spotify Connect playback using official Web API endpoints."""
+    arg = arg or {}
+    dev_id = (arg.get("device_id") or "").strip()
+    dev_q = ("?" + urlencode({"device_id": dev_id})) if dev_id else ""
+    try:
+        if cmd == "play_track":
+            uri = (arg.get("uri") or "").strip()
+            if not item_uri({"uri": uri}, ["track", "episode"]):
+                return {"ok": False, "message": "Select a valid Spotify track to play."}
+            api.call("PUT", "/me/player/play" + dev_q, {"uris": [uri]})
+        elif cmd == "play_context":
+            ctx = (arg.get("context_uri") or "").strip()
+            if not re.fullmatch("spotify:(playlist|album):[a-zA-Z0-9]+", ctx):
+                return {"ok": False, "message": "Invalid Spotify playlist URI."}
+            api.call("PUT", "/me/player/play" + dev_q, {"context_uri": ctx})
+        elif cmd == "resume":
+            api.call("PUT", "/me/player/play" + dev_q)
+        elif cmd == "pause":
+            api.call("PUT", "/me/player/pause" + dev_q)
+        elif cmd == "next":
+            api.call("POST", "/me/player/next" + dev_q)
+        elif cmd == "previous":
+            api.call("POST", "/me/player/previous" + dev_q)
+        elif cmd == "shuffle":
+            state = "true" if arg.get("state") else "false"
+            q = {"state": state}
+            if dev_id:
+                q["device_id"] = dev_id
+            api.call("PUT", "/me/player/shuffle?" + urlencode(q))
+        elif cmd == "repeat":
+            rep = arg.get("state") if arg.get("state") in ("off", "context", "track") else "off"
+            q = {"state": rep}
+            if dev_id:
+                q["device_id"] = dev_id
+            api.call("PUT", "/me/player/repeat?" + urlencode(q))
+        elif cmd == "volume":
+            vol = max(0, min(100, int(arg.get("volume", 50))))
+            q = {"volume_percent": vol}
+            if dev_id:
+                q["device_id"] = dev_id
+            api.call("PUT", "/me/player/volume?" + urlencode(q))
+        elif cmd == "queue":
+            uri = (arg.get("uri") or "").strip()
+            if not item_uri({"uri": uri}, ["track", "episode"]):
+                return {"ok": False, "message": "Select a valid track to queue."}
+            q = {"uri": uri}
+            if dev_id:
+                q["device_id"] = dev_id
+            api.call("POST", "/me/player/queue?" + urlencode(q))
+            return {"ok": True, "message": "Added song to Spotify playback queue."}
+        elif cmd == "device":
+            if not dev_id:
+                return {"ok": False, "message": "Select a device first."}
+            api.call("PUT", "/me/player", {"device_ids": [dev_id], "play": True})
+        else:
+            return {"ok": False, "message": "Unsupported player command."}
+        st = player_state(api)
+        st["ok"] = True
+        return st
+    except StopSync:
+        return {
+            "ok": False,
+            "eligible": False,
+            "needs_reauth": True,
+            "message": "Playback requires Spotify Premium and playback scopes. Reconnect your account or use Open in Spotify ↗.",
+        }
+    except ApiError as error:
+        return {
+            "ok": False,
+            "eligible": error.status != 403,
+            "active": False,
+            "message": "No active Spotify device found — open Spotify on your phone or PC, then press Play." if error.status == 404 else str(error),
+        }
+
+
+def search_catalog(api, query):
+    """Search Spotify track catalog using official Search API (limit <= 10)."""
+    q = (query or "").strip()[:80]
+    if not q:
+        raise StopSync("Enter a song or artist name to search.")
+    res = api.call("GET", "/search?" + urlencode({"q": q, "type": "track", "limit": 10})) or {}
+    out = []
+    for song in (res.get("tracks") or {}).get("items") or []:
+        card = track_card(song)
+        if card:
+            out.append(card)
+    return out
 
 

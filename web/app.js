@@ -179,6 +179,13 @@ function openPlaylistInCenter(row) {
     if (rPid) rPid.value = pid;
     if (rInp) rInp.value = title;
   }
+  const csPlayPl = document.querySelector("#cs-play-pl");
+  if (csPlayPl) {
+    csPlayPl.dataset.playSide = side;
+    csPlayPl.dataset.playContext = row.dataset.uri || "";
+  }
+  const csSort = document.querySelector("#cs-sort");
+  if (csSort) csSort.value = "default";
   csTableHost.innerHTML = table.innerHTML;
   bindInteractiveRows(csTableHost);
 }
@@ -229,6 +236,13 @@ function openSongDetail(tr) {
   const moveLikedBtn = document.querySelector("#sd-move-liked");
   if (moveLikedBtn) {
     moveLikedBtn.textContent = activeSongCtx.side === "next" ? "♥ Save to Old Liked" : "♥ Save to New Liked";
+  }
+  const sdOpen = document.querySelector("#sd-open-spotify");
+  if (sdOpen) {
+    const parts = (activeSongCtx.id || "").split(":");
+    sdOpen.href = (parts.length === 3 && parts[0] === "spotify")
+      ? `https://open.spotify.com/${parts[1]}/${parts[2]}`
+      : "https://open.spotify.com/";
   }
 }
 
@@ -370,6 +384,22 @@ function bindInteractiveRows(root) {
         ? ((openGroup && openGroup.dataset.dropTarget) || "__liked__")
         : "";
       submitMove(srcSide, btn.dataset.moveKind, btn.dataset.moveId, targetPid);
+    });
+  });
+  root.querySelectorAll(".mini-play").forEach(btn => {
+    btn.addEventListener("click", event => {
+      event.stopPropagation();
+      const side = btn.dataset.playSide || "active";
+      const uri = btn.dataset.playUri || "";
+      if (uri) sendPlayerCmd(side, "play_track", { uri });
+    });
+  });
+  root.querySelectorAll(".mini-queue").forEach(btn => {
+    btn.addEventListener("click", event => {
+      event.stopPropagation();
+      const side = btn.dataset.playSide || "active";
+      const uri = btn.dataset.queueUri || "";
+      if (uri) sendPlayerCmd(side, "queue", { uri });
     });
   });
   root.querySelectorAll(".mini-dedupe").forEach(btn => {
@@ -630,3 +660,211 @@ if (loginForm) {
     if (event.key === "Escape") hideTip();
   });
 })();
+
+// Center Stage Sort & Export CSV + Spotify Connect Player Dock
+const csSortEl = document.querySelector("#cs-sort");
+if (csSortEl && csTableHost) {
+  csSortEl.addEventListener("change", () => {
+    const tbody = csTableHost.querySelector("tbody");
+    if (!tbody) return;
+    const rows = Array.from(tbody.querySelectorAll("tr.track-row"));
+    const mode = csSortEl.value || "default";
+    rows.sort((a, b) => {
+      if (mode === "title") return (a.dataset.name || "").localeCompare(b.dataset.name || "");
+      if (mode === "artist") return (a.dataset.artists || "").localeCompare(b.dataset.artists || "");
+      if (mode === "short") return (Number(a.dataset.durMs) || 0) - (Number(b.dataset.durMs) || 0);
+      if (mode === "long") return (Number(b.dataset.durMs) || 0) - (Number(a.dataset.durMs) || 0);
+      return (Number(a.dataset.idx) || 0) - (Number(b.dataset.idx) || 0);
+    });
+    rows.forEach((r, idx) => {
+      const cell = r.querySelector(".col-num");
+      if (cell) cell.textContent = String(idx + 1);
+      tbody.appendChild(r);
+    });
+  });
+}
+
+const csCsvBtn = document.querySelector("#cs-export-csv");
+if (csCsvBtn && csTableHost) {
+  csCsvBtn.addEventListener("click", () => {
+    const rows = Array.from(csTableHost.querySelectorAll("tr.track-row"));
+    if (!rows.length) return;
+    const csvCell = v => `"${String(v || "").replace(/"/g, '""')}"`;
+    const lines = ["Title,Artists,Album,Date added,Duration,URI"];
+    rows.forEach(r => {
+      lines.push([
+        csvCell(r.dataset.name), csvCell(r.dataset.artists), csvCell(r.dataset.album),
+        csvCell(r.dataset.date), csvCell(r.dataset.dur), csvCell(r.dataset.id),
+      ].join(","));
+    });
+    const titleEl = document.querySelector("#cs-title");
+    const slug = ((titleEl && titleEl.textContent) || "mixport-playlist").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "mixport";
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${slug}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+}
+
+const playerBar = document.querySelector("#player-bar");
+let playerMeta = { is_playing: false, shuffle: false, repeat: "off" };
+
+function fmtMs(ms) {
+  const s = Math.max(0, Math.floor((ms || 0) / 1000));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${rem < 10 ? "0" : ""}${rem}`;
+}
+
+function renderPlayerUI(st) {
+  if (!playerBar || !st) return;
+  const cover = document.querySelector("#pb-cover");
+  const title = document.querySelector("#pb-title");
+  const artist = document.querySelector("#pb-artist");
+  const note = document.querySelector("#pb-note");
+  const toggleBtn = document.querySelector("#pb-toggle");
+  const cur = document.querySelector("#pb-cur");
+  const dur = document.querySelector("#pb-dur");
+  const fill = document.querySelector("#pb-fill");
+  const devSel = document.querySelector("#pb-device");
+  const volEl = document.querySelector("#pb-vol");
+  const openEl = document.querySelector("#pb-open");
+  const shufBtn = playerBar.querySelector('[data-cmd="shuffle"]');
+  const repBtn = playerBar.querySelector('[data-cmd="repeat"]');
+
+  if (typeof st.is_playing === "boolean") playerMeta.is_playing = st.is_playing;
+  if (typeof st.shuffle === "boolean") playerMeta.shuffle = st.shuffle;
+  if (st.repeat) playerMeta.repeat = st.repeat;
+
+  if (toggleBtn) {
+    toggleBtn.textContent = playerMeta.is_playing ? "⏸" : "▶";
+    toggleBtn.dataset.cmd = playerMeta.is_playing ? "pause" : "resume";
+  }
+  if (shufBtn) shufBtn.classList.toggle("is-on", Boolean(playerMeta.shuffle));
+  if (repBtn) repBtn.classList.toggle("is-on", playerMeta.repeat !== "off");
+
+  if (st.track) {
+    if (cover) {
+      cover.innerHTML = st.track.cover
+        ? `<img class="tcover" src="${escHtml(st.track.cover)}" alt="">`
+        : '<span class="tcover fallback" aria-hidden="true">♪</span>';
+    }
+    if (title) title.textContent = st.track.name || "Spotify";
+    if (artist) artist.textContent = st.track.artists || st.track.artist || "";
+    if (openEl && st.track.open_url) openEl.href = st.track.open_url;
+  }
+  if (st.duration_ms && fill && cur && dur) {
+    cur.textContent = fmtMs(st.progress_ms || 0);
+    dur.textContent = fmtMs(st.duration_ms);
+    fill.style.width = `${Math.min(100, Math.round(((st.progress_ms || 0) / st.duration_ms) * 100))}%`;
+  }
+  if (devSel && Array.isArray(st.devices)) {
+    const prev = devSel.value;
+    devSel.innerHTML = '<option value="">Auto device</option>' + st.devices.map(d =>
+      `<option value="${escHtml(d.id)}"${d.active ? " selected" : ""}>${escHtml(d.name)}</option>`
+    ).join("");
+    if (prev && !st.devices.some(d => d.active)) devSel.value = prev;
+  }
+  if (volEl && st.device && typeof st.device.volume === "number") {
+    volEl.value = String(st.device.volume);
+  }
+  if (note) {
+    if (st.message) {
+      note.textContent = st.message;
+      note.hidden = false;
+    } else {
+      note.hidden = true;
+      note.textContent = "";
+    }
+  }
+}
+
+async function refreshPlayerState(side) {
+  if (!playerBar || !navigator.onLine) return;
+  const acctEl = document.querySelector("#pl-account");
+  const useSide = side || (acctEl && acctEl.value) || "active";
+  try {
+    const res = await fetch(`/player/state?side=${encodeURIComponent(useSide)}`, { credentials: "same-origin", cache: "no-store" });
+    if (res.ok) renderPlayerUI(await res.json());
+  } catch (_) {}
+}
+
+async function sendPlayerCmd(side, cmd, extra = {}) {
+  if (!navigator.onLine) return;
+  const acctEl = document.querySelector("#pl-account");
+  const devEl = document.querySelector("#pb-device");
+  const csrf = (playerBar && playerBar.dataset.csrf) || (document.querySelector('input[name="nonce"]') && document.querySelector('input[name="nonce"]').value) || "";
+  const useSide = side || (acctEl && acctEl.value) || "active";
+  if (acctEl && acctEl.tagName === "SELECT") acctEl.value = useSide;
+  const body = new URLSearchParams({
+    nonce: csrf,
+    side: useSide,
+    cmd,
+    device_id: extra.device_id !== undefined ? extra.device_id : ((devEl && devEl.value) || ""),
+    uri: extra.uri || "",
+    context_uri: extra.context_uri || "",
+    state: extra.state || "",
+    volume: extra.volume !== undefined ? String(extra.volume) : "",
+  });
+  try {
+    const res = await fetch("/player/command", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body,
+    });
+    if (res.ok) renderPlayerUI(await res.json());
+  } catch (_) {}
+}
+
+if (playerBar) {
+  playerBar.querySelectorAll(".pb-btn[data-cmd]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const cmd = btn.dataset.cmd;
+      if (cmd === "shuffle") sendPlayerCmd("", "shuffle", { state: playerMeta.shuffle ? "0" : "1" });
+      else if (cmd === "repeat") {
+        const nextRep = playerMeta.repeat === "off" ? "context" : (playerMeta.repeat === "context" ? "track" : "off");
+        sendPlayerCmd("", "repeat", { state: nextRep });
+      } else sendPlayerCmd("", cmd);
+    });
+  });
+  const pbRefresh = document.querySelector("#pb-refresh");
+  if (pbRefresh) pbRefresh.addEventListener("click", () => refreshPlayerState());
+  const pbDev = document.querySelector("#pb-device");
+  if (pbDev) pbDev.addEventListener("change", () => { if (pbDev.value) sendPlayerCmd("", "device", { device_id: pbDev.value }); });
+  const pbVol = document.querySelector("#pb-vol");
+  if (pbVol) pbVol.addEventListener("change", () => sendPlayerCmd("", "volume", { volume: pbVol.value }));
+  const plAcct = document.querySelector("#pl-account");
+  if (plAcct && plAcct.tagName === "SELECT") plAcct.addEventListener("change", () => refreshPlayerState(plAcct.value));
+}
+
+const csPlayPlBtn = document.querySelector("#cs-play-pl");
+if (csPlayPlBtn) {
+  csPlayPlBtn.addEventListener("click", () => {
+    const side = csPlayPlBtn.dataset.playSide || "active";
+    const ctx = csPlayPlBtn.dataset.playContext || "";
+    if (ctx) {
+      sendPlayerCmd(side, "play_context", { context_uri: ctx });
+      return;
+    }
+    const first = csTableHost ? csTableHost.querySelector("tr.track-row[data-id]") : null;
+    if (first && first.dataset.id) sendPlayerCmd(side, "play_track", { uri: first.dataset.id });
+  });
+}
+const sdPlayBtn = document.querySelector("#sd-play");
+if (sdPlayBtn) {
+  sdPlayBtn.addEventListener("click", () => {
+    if (activeSongCtx && activeSongCtx.id) sendPlayerCmd(activeSongCtx.side, "play_track", { uri: activeSongCtx.id });
+  });
+}
+const sdQueueBtn = document.querySelector("#sd-queue");
+if (sdQueueBtn) {
+  sdQueueBtn.addEventListener("click", () => {
+    if (activeSongCtx && activeSongCtx.id) sendPlayerCmd(activeSongCtx.side, "queue", { uri: activeSongCtx.id });
+  });
+}
