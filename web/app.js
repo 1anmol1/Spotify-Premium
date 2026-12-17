@@ -748,7 +748,186 @@ if (csCsvBtn && csTableHost) {
 }
 
 const playerBar = document.querySelector("#player-bar");
+const pbWebSdkBtn = document.querySelector("#pb-web-sdk");
 let playerMeta = { is_playing: false, shuffle: false, repeat: "off" };
+let webSdkPlayer = null;
+let webSdkDeviceId = "";
+let webSdkSide = "";
+let webSdkScriptPromise = null;
+let webSdkProgressTick = null;
+
+function setPlayerNote(msg) {
+  const note = document.querySelector("#pb-note");
+  if (!note) return;
+  if (msg) {
+    note.textContent = msg;
+    note.hidden = false;
+  } else {
+    note.hidden = true;
+    note.textContent = "";
+  }
+}
+
+async function fetchSdkToken(side) {
+  const res = await fetch(`/player/sdk_token?side=${encodeURIComponent(side || "active")}`, {
+    credentials: "same-origin",
+    cache: "no-store",
+  });
+  return res.json();
+}
+
+function loadSpotifySdkScript() {
+  if (window.Spotify && window.Spotify.Player) return Promise.resolve();
+  if (webSdkScriptPromise) return webSdkScriptPromise;
+  webSdkScriptPromise = new Promise((resolve, reject) => {
+    window.onSpotifyWebPlaybackSDKReady = () => resolve();
+    const s = document.createElement("script");
+    s.src = "https://sdk.scdn.co/spotify-player.js";
+    s.async = true;
+    s.onerror = () => {
+      webSdkScriptPromise = null;
+      reject(new Error("Could not load Spotify Web Playback SDK."));
+    };
+    document.head.appendChild(s);
+  });
+  return webSdkScriptPromise;
+}
+
+function disconnectWebPlayer(silent) {
+  if (webSdkProgressTick) {
+    clearInterval(webSdkProgressTick);
+    webSdkProgressTick = null;
+  }
+  if (webSdkPlayer) {
+    try { webSdkPlayer.disconnect(); } catch (_) {}
+  }
+  webSdkPlayer = null;
+  webSdkDeviceId = "";
+  webSdkSide = "";
+  if (pbWebSdkBtn) {
+    pbWebSdkBtn.disabled = false;
+    pbWebSdkBtn.classList.remove("is-on");
+    pbWebSdkBtn.textContent = "🎧 Web Player";
+  }
+  if (!silent) {
+    setPlayerNote("Browser player disconnected. Controlling external Spotify devices.");
+  }
+  renderPlayerUI({ devices: [] });
+}
+
+function syncFromSdkState(st) {
+  if (!st || !st.track_window || !st.track_window.current_track) return;
+  const t = st.track_window.current_track;
+  const repMap = ["off", "context", "track"];
+  renderPlayerUI({
+    is_playing: !st.paused,
+    shuffle: Boolean(st.shuffle),
+    repeat: repMap[st.repeat_mode] || "off",
+    progress_ms: st.position || 0,
+    duration_ms: st.duration || t.duration_ms || 0,
+    track: {
+      name: t.name || "Spotify",
+      artists: Array.isArray(t.artists) ? t.artists.map(a => a.name).filter(Boolean).join(", ") : "",
+      cover: t.album && Array.isArray(t.album.images) && t.album.images[0] ? t.album.images[0].url : "",
+      open_url: t.id ? `https://open.spotify.com/track/${t.id}` : "https://open.spotify.com/",
+    },
+  });
+}
+
+async function activateWebPlayer(sideOverride) {
+  if (!playerBar || !navigator.onLine) return;
+  const acctEl = document.querySelector("#pl-account");
+  const useSide = sideOverride || (acctEl && acctEl.value) || "active";
+  if (webSdkPlayer && webSdkDeviceId && webSdkSide === useSide && !sideOverride) {
+    disconnectWebPlayer(false);
+    return;
+  }
+  if (webSdkPlayer) disconnectWebPlayer(true);
+  if (pbWebSdkBtn) {
+    pbWebSdkBtn.disabled = true;
+    pbWebSdkBtn.textContent = "Connecting…";
+  }
+  try {
+    const tok = await fetchSdkToken(useSide);
+    if (!tok || !tok.ok || !tok.eligible || !tok.access_token) {
+      setPlayerNote((tok && tok.message) || "Spotify Web Playback SDK requires Spotify Premium.");
+      if (pbWebSdkBtn) {
+        pbWebSdkBtn.disabled = false;
+        pbWebSdkBtn.textContent = "🎧 Web Player";
+      }
+      return;
+    }
+    await loadSpotifySdkScript();
+    webSdkSide = useSide;
+    const volEl = document.querySelector("#pb-vol");
+    const initVol = volEl ? Math.max(0, Math.min(1, Number(volEl.value || 70) / 100)) : 0.7;
+    let firstToken = tok.access_token;
+    webSdkPlayer = new window.Spotify.Player({
+      name: `Mixport Web Player (${tok.account || useSide})`,
+      volume: initVol,
+      getOAuthToken: cb => {
+        if (firstToken) {
+          const t = firstToken;
+          firstToken = "";
+          cb(t);
+          return;
+        }
+        fetchSdkToken(webSdkSide).then(d => cb((d && d.access_token) || "")).catch(() => cb(""));
+      },
+    });
+    if (typeof webSdkPlayer.activateElement === "function") {
+      try { await webSdkPlayer.activateElement(); } catch (_) {}
+    }
+    webSdkPlayer.addListener("ready", ({ device_id }) => {
+      webSdkDeviceId = device_id;
+      if (pbWebSdkBtn) {
+        pbWebSdkBtn.disabled = false;
+        pbWebSdkBtn.classList.add("is-on");
+        pbWebSdkBtn.textContent = "🎧 Browser Ready";
+      }
+      const devSel = document.querySelector("#pb-device");
+      if (devSel) {
+        if (!Array.from(devSel.options).some(o => o.value === device_id)) {
+          const opt = document.createElement("option");
+          opt.value = device_id;
+          opt.textContent = "🎧 Mixport Web Player (This Browser)";
+          devSel.insertBefore(opt, devSel.firstChild ? devSel.firstChild.nextSibling : null);
+        }
+        devSel.value = device_id;
+      }
+      setPlayerNote("Mixport Web Player active — press ▶ on any track to play directly here.");
+      if (webSdkProgressTick) clearInterval(webSdkProgressTick);
+      webSdkProgressTick = setInterval(async () => {
+        if (!webSdkPlayer || !webSdkDeviceId) return;
+        const st = await webSdkPlayer.getCurrentState();
+        if (st && !st.paused) syncFromSdkState(st);
+      }, 1000);
+    });
+    webSdkPlayer.addListener("not_ready", () => {
+      webSdkDeviceId = "";
+      if (pbWebSdkBtn) {
+        pbWebSdkBtn.classList.remove("is-on");
+        pbWebSdkBtn.textContent = "🎧 Web Player";
+      }
+    });
+    webSdkPlayer.addListener("player_state_changed", st => { if (st) syncFromSdkState(st); });
+    ["initialization_error", "authentication_error", "account_error", "playback_error"].forEach(ev => {
+      webSdkPlayer.addListener(ev, ({ message }) => {
+        setPlayerNote(ev === "account_error"
+          ? "Browser audio requires Spotify Premium. External controls and Open in Spotify ↗ still work."
+          : (message || `Browser player error (${ev}). Reconnect Spotify or use external playback.`));
+      });
+    });
+    const ok = await webSdkPlayer.connect();
+    if (!ok) {
+      disconnectWebPlayer(true);
+      setPlayerNote("Could not connect browser player. Check browser DRM/autoplay settings or use an external Spotify device.");
+    }
+  } catch (err) {
+    disconnectWebPlayer(true);
+    setPlayerNote((err && err.message) || "Web Playback SDK unavailable.");
+  }
+}
 
 function fmtMs(ms) {
   const s = Math.max(0, Math.floor((ms || 0) / 1000));
@@ -799,12 +978,20 @@ function renderPlayerUI(st) {
     dur.textContent = fmtMs(st.duration_ms);
     fill.value = Math.min(100, Math.round(((st.progress_ms || 0) / st.duration_ms) * 100));
   }
-  if (devSel && Array.isArray(st.devices)) {
-    const prev = devSel.value;
-    devSel.innerHTML = '<option value="">Auto device</option>' + st.devices.map(d =>
-      `<option value="${escHtml(d.id)}"${d.active ? " selected" : ""}>${escHtml(d.name)}</option>`
-    ).join("");
-    if (prev && !st.devices.some(d => d.active)) devSel.value = prev;
+  if (devSel) {
+    const list = Array.isArray(st.devices) ? st.devices : null;
+    if (list !== null) {
+      const prev = devSel.value;
+      const sdkOpt = (webSdkDeviceId && !list.some(d => d.id === webSdkDeviceId))
+        ? `<option value="${escHtml(webSdkDeviceId)}"${prev === webSdkDeviceId ? " selected" : ""}>🎧 Mixport Web Player (This Browser)</option>`
+        : "";
+      devSel.innerHTML = '<option value="">Auto device</option>' + sdkOpt + list.map(d =>
+        `<option value="${escHtml(d.id)}"${d.active ? " selected" : ""}>${escHtml(d.name)}</option>`
+      ).join("");
+      if (prev && !list.some(d => d.active) && Array.from(devSel.options).some(o => o.value === prev)) {
+        devSel.value = prev;
+      }
+    }
   }
   if (volEl && st.device && typeof st.device.volume === "number") {
     volEl.value = String(st.device.volume);
@@ -837,11 +1024,36 @@ async function sendPlayerCmd(side, cmd, extra = {}) {
   const csrf = (playerBar && playerBar.dataset.csrf) || (document.querySelector('input[name="nonce"]') && document.querySelector('input[name="nonce"]').value) || "";
   const useSide = side || (acctEl && acctEl.value) || "active";
   if (acctEl && acctEl.tagName === "SELECT") acctEl.value = useSide;
+  const targetDevice = extra.device_id !== undefined
+    ? extra.device_id
+    : ((devEl && devEl.value) || ((webSdkDeviceId && webSdkSide === useSide) ? webSdkDeviceId : ""));
+  const useBrowserSdk = Boolean(webSdkPlayer && webSdkDeviceId && webSdkSide === useSide && (!targetDevice || targetDevice === webSdkDeviceId));
+  if (useBrowserSdk && typeof webSdkPlayer.activateElement === "function" && (cmd === "play_track" || cmd === "play_context" || cmd === "resume")) {
+    try { webSdkPlayer.activateElement(); } catch (_) {}
+  }
+  if (useBrowserSdk) {
+    try {
+      if (cmd === "volume" && extra.volume !== undefined) {
+        await webSdkPlayer.setVolume(Math.max(0, Math.min(1, Number(extra.volume) / 100)));
+        return;
+      }
+      if (cmd === "pause" || cmd === "resume" || cmd === "next" || cmd === "previous") {
+        const sdkState = await webSdkPlayer.getCurrentState();
+        if (sdkState) {
+          if (cmd === "pause") await webSdkPlayer.pause();
+          else if (cmd === "resume") await webSdkPlayer.resume();
+          else if (cmd === "next") await webSdkPlayer.nextTrack();
+          else if (cmd === "previous") await webSdkPlayer.previousTrack();
+          return;
+        }
+      }
+    } catch (_) {}
+  }
   const body = new URLSearchParams({
     nonce: csrf,
     side: useSide,
     cmd,
-    device_id: extra.device_id !== undefined ? extra.device_id : ((devEl && devEl.value) || ""),
+    device_id: targetDevice,
     uri: extra.uri || "",
     context_uri: extra.context_uri || "",
     state: extra.state || "",
@@ -876,7 +1088,13 @@ if (playerBar) {
   const pbVol = document.querySelector("#pb-vol");
   if (pbVol) pbVol.addEventListener("change", () => sendPlayerCmd("", "volume", { volume: pbVol.value }));
   const plAcct = document.querySelector("#pl-account");
-  if (plAcct && plAcct.tagName === "SELECT") plAcct.addEventListener("change", () => refreshPlayerState(plAcct.value));
+  if (plAcct && plAcct.tagName === "SELECT") {
+    plAcct.addEventListener("change", () => {
+      if (webSdkPlayer && webSdkSide && webSdkSide !== plAcct.value) disconnectWebPlayer(true);
+      refreshPlayerState(plAcct.value);
+    });
+  }
+  if (pbWebSdkBtn) pbWebSdkBtn.addEventListener("click", () => activateWebPlayer());
 }
 
 const csPlayPlBtn = document.querySelector("#cs-play-pl");

@@ -11,7 +11,7 @@ from urllib.request import Request, urlopen
 API = "https://api.spotify.com/v1"
 REDIRECT = "http://127.0.0.1:8765/callback"
 SETTINGS = Path("/var/data/mixport")
-READ = "user-read-private user-library-read user-follow-read playlist-read-private playlist-read-collaborative user-top-read user-read-recently-played user-read-currently-playing user-read-playback-state user-modify-playback-state user-read-playback-position"
+READ = "user-read-private user-read-email streaming user-library-read user-follow-read playlist-read-private playlist-read-collaborative user-top-read user-read-recently-played user-read-currently-playing user-read-playback-state user-modify-playback-state user-read-playback-position"
 WRITE = READ + " user-library-modify user-follow-modify playlist-modify-public playlist-modify-private"
 KINDS = {"track": "tracks", "album": "albums", "show": "shows", "episode": "episodes",
          "audiobook": "audiobooks", "artist": "following"}
@@ -1252,6 +1252,23 @@ def player_command(api, cmd, arg=None):
             "active": False,
             "message": "No active Spotify device found — open Spotify on your phone or PC, then press Play." if error.status == 404 else str(error),
         }
+
+
+def player_sdk_token(api, profile):
+    """Return a short-lived browser playback access token only for eligible Premium accounts."""
+    if not profile or (profile.get("product") or "").lower() != "premium":
+        return {
+            "ok": False,
+            "eligible": False,
+            "message": "Spotify Web Playback SDK requires Spotify Premium. Use external Spotify controls or Open in Spotify ↗.",
+        }
+    return {
+        "ok": True,
+        "eligible": True,
+        "access_token": api.access,
+        "expires_in": max(60, int(api.expires - time.monotonic())),
+        "account": describe(profile),
+    }
 
 
 def search_catalog(api, query):

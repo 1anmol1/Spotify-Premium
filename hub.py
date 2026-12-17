@@ -310,13 +310,20 @@ class Hub:
             if arg.get("mode") == "pool":
                 self.status = f"Added {rec['label']} to Multi-Account Sync pool."
                 return
+            mode = arg.get("mode", "slot")
             clean_arg = dict(arg)
             clean_arg.pop("mode", None)
-            if not active or (clean_arg["id"], clean_arg["client"]) == (active["id"], active["client"]):
+            if mode == "replace_active" or (mode != "replace_next" and (not active or (clean_arg["id"], clean_arg["client"]) == (active["id"], active["client"]))):
+                changed = bool(active and (clean_arg["id"], clean_arg["client"]) != (active["id"], active["client"]))
                 d["active"] = clean_arg
-                self.status = "Connected. You can now prepare a transfer or enable liked-song checks."
-            elif not dest or (dest["id"], dest["client"]) == (clean_arg["id"], clean_arg["client"]):
-                prev = dest or {}
+                if changed:
+                    d["preview"], d["copies"], d["snapshot"] = {}, {}, None
+                    self.status = f"Switched Old account to {clean_arg['label']}. Press ↻ Sync to refresh library."
+                else:
+                    self.status = "Connected. You can now prepare a transfer or enable liked-song checks."
+            elif mode == "replace_next" or not dest or (dest["id"], dest["client"]) == (clean_arg["id"], clean_arg["client"]):
+                same_dest = bool(dest and (dest["id"], dest["client"]) == (clean_arg["id"], clean_arg["client"]))
+                prev = dest if same_dest else {}
                 clean_arg["expires"] = time.time() + 86400
                 clean_arg.setdefault("prefix", prev.get("prefix") or ("Mixport likes " + secrets.token_hex(12) + " / "))
                 clean_arg.setdefault("genres", prev.get("genres", {}))
@@ -325,9 +332,13 @@ class Hub:
                 clean_arg.setdefault("auto", prev.get("auto", False))
                 clean_arg.setdefault("smart", prev.get("smart", True))
                 clean_arg.setdefault("preview", prev.get("preview", {}))
+                if mode == "replace_next" and dest and not same_dest:
+                    d["copies"], d["snapshot"] = {}, None
                 d["incomplete"] = False
                 d["next"] = clean_arg
-                self.status = "Review both listeners before transferring. No library changes yet."
+                self.status = (f"Switched New account to {clean_arg['label']}. Press ↻ Sync to refresh library."
+                               if mode == "replace_next" and not same_dest else
+                               "Review both listeners before transferring. No library changes yet.")
             else:
                 raise sp.StopSync("Cancel the pending destination before choosing a different account.")
             return
@@ -839,6 +850,17 @@ class Hub:
             return sp.player_command(api, cmd, arg)
         except (sp.SignInNeeded, sp.StopSync, sp.ApiError) as err:
             return {"ok": False, "eligible": False, "active": False, "devices": [], "track": None, "message": str(err)}
+
+    def player_sdk_token(self, side="active"):
+        d = self.data
+        acct = d.get("next") if (side == "next" and d.get("next")) else d.get("active")
+        if not acct:
+            return {"ok": False, "eligible": False, "message": "Connect Spotify first."}
+        try:
+            api, prof = self.open(acct)
+            return sp.player_sdk_token(api, prof)
+        except (sp.SignInNeeded, sp.StopSync, sp.ApiError) as err:
+            return {"ok": False, "eligible": False, "message": str(err)}
 
     def promote(self, dest):
         before = self.data

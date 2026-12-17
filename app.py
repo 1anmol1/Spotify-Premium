@@ -22,9 +22,12 @@ STATIC = {"app.css":"text/css", "app.js":"text/javascript", "sw.js":"text/javasc
           "apple.png":"image/png"}
 HEADERS = {"Cache-Control":"no-store", "Referrer-Policy":"same-origin", "X-Content-Type-Options":"nosniff",
            "X-Frame-Options":"DENY", "Strict-Transport-Security":"max-age=31536000",
-           "Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'self'; "
+           "Content-Security-Policy":"default-src 'none'; script-src 'self' https://sdk.scdn.co; style-src 'self'; "
            "img-src 'self' https://*.scdn.co https://*.spotifycdn.com; "
-           "manifest-src 'self'; connect-src 'self'; worker-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}
+           "media-src 'self' blob: https://*.scdn.co https://*.spotifycdn.com https://*.spotify.com; "
+           "frame-src https://sdk.scdn.co; "
+           "connect-src 'self' https://api.spotify.com https://apresolve.spotify.com https://*.spotify.com https://*.scdn.co wss://*.spotify.com; "
+           "manifest-src 'self'; worker-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}
 COOKIE = "__Host-mixport"
 
 
@@ -203,11 +206,13 @@ def render_canvas(side, acct, preview, csrf, rev, has_other, allow_g=False):
     likes_total = preview.get("likes_total") if preview.get("likes_total") is not None else len(liked)
     sync_act = "sync" if side == "active" else "sync_target"
 
+    replace_mode = "replace_active" if side == "active" else "replace_next"
     head = (f'<div class="canvas-head"><div class="acct-top">{collapse_btn}{avatar_html(acct[2] if len(acct)>2 else "", acct[0], f"{badge} · {acct[0]}")}'
             f'<div class="acct-id"><span class="role-tag">{badge}</span><strong data-tip="{esc(role)} · {esc(acct[0])}">{esc(role)} · {esc(acct[0])}</strong>'
             f'<small>App …{esc(acct[1])}</small></div></div>'
             f'<div class="head-actions">'
-            f'<button type="button" class="pill-btn toggle-create" data-side="{side}" data-tip="Create playlist">+</button>'
+            + f("authorize", "⇄ Change", f'<input type="hidden" name="mode" value="{replace_mode}">', kind="pill-btn sub change-acct-btn", attrs=f'class="inline-form" data-tip="Switch {role} Spotify account"')
+            + f'<button type="button" class="pill-btn toggle-create" data-side="{side}" data-tip="Create playlist">+</button>'
             + f(sync_act, "↻ Sync", kind="pill-btn sub", attrs='data-tip="Refresh playlists, covers, and songs"') + '</div></div>')
 
     create_box = (f'<div class="create-box" data-create-box="{side}" hidden>'
@@ -401,6 +406,7 @@ def render_player_bar(v, csrf):
         '</div>'
         '<div class="pb-right">'
         f'{acct_switch}'
+        '<button type="button" id="pb-web-sdk" class="pb-btn pb-sdk-btn" data-tip="Stream directly in this browser tab (Spotify Premium)">🎧 Web Player</button>'
         '<select id="pb-device" class="pb-dev-sel" aria-label="Playback device" data-tip="Active Spotify Connect device"><option value="">Auto device</option></select>'
         '<input id="pb-vol" class="pb-vol" type="range" min="0" max="100" value="70" aria-label="Volume" data-tip="Spotify device volume">'
         '<button type="button" id="pb-refresh" class="pb-btn pb-sm" data-tip="Refresh now playing and devices">↻</button>'
@@ -1054,6 +1060,12 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                     side = "active"
                 st = await run_in_threadpool(hub.player_snapshot, side)
                 return JSONResponse(st, headers=HEADERS)
+            if path == "/player/sdk_token":
+                side = request.query_params.get("side", "active")
+                if side not in ("active", "next"):
+                    side = "active"
+                tok = await run_in_threadpool(hub.player_sdk_token, side)
+                return JSONResponse(tok, headers=HEADERS)
             if path not in ("/", "/genres", "/discover", "/settings"):
                 return message("Page unavailable.",404)
             if ticket in confirms:
@@ -1136,7 +1148,8 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
             except sp.StopSync as error:
                 return message(str(error),429)
             state, verifier, url = sp.auth_url(cid,sp.WRITE)
-            mode = "pool" if data.get("mode") == "pool" else "slot"
+            raw_mode = data.get("mode")
+            mode = raw_mode if raw_mode in ("slot", "pool", "replace_active", "replace_next") else "slot"
             pending[state] = (now+600,verifier,cid,cookie,mode)
             return page("Connect Spotify",'<section>Approve access to read your library, add saves and follows, and edit playlists. Confirm the account after Spotify sends you back.<p><a class="button" href="'+esc(url)+'">Continue to Spotify ↗</a></p><a href="/">Cancel</a></section>')
         if path in ("/confirm","/discard"):

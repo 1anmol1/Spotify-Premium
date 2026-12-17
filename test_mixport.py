@@ -13,6 +13,8 @@ from hub import Hub
 class Account:
     def __init__(self,k):
         self.profile={'account_id':k,'id':k,'display_name':k,'product':'premium'}
+        self.access=f'fake-access-{k}'
+        self.expires=time.monotonic()+3600
         self.items=set()
         self.playlists={}
         self.fail=False
@@ -660,6 +662,61 @@ class Tests(unittest.TestCase):
         self.h.perform("move", {"direction": "same_active", "kind": "track", "id": track("c"), "src_list": "mylist", "target": "destlist"})
         self.assertIn(track("c"), self.old.playlists["destlist"]["songs"])
         self.assertNotIn(track("c"), self.old.playlists["mylist"]["songs"])
+
+    def test_change_account_buttons_and_web_playback_sdk(self):
+        # Connect target first so both Old and New panels are active
+        self.connect("target")
+        self.h.publish()
+        self.assertEqual(self.h.data["active"]["id"], "source")
+        self.assertEqual(self.h.data["next"]["id"], "target")
+
+        # Switching New account directly (replace_next) without cancelling destination
+        self.h.perform("connect", {"id": "third", "client": self.client, "label": "third", "token": "fake-token-third", "mode": "replace_next"})
+        self.assertEqual(self.h.data["active"]["id"], "source")
+        self.assertEqual(self.h.data["next"]["id"], "third")
+
+        # Switching Old account directly (replace_active) clears stale active preview cleanly while keeping New account
+        self.h.perform("connect", {"id": "new_old", "client": self.client, "label": "new_old", "token": "fake-token-new-old", "mode": "replace_active"})
+        self.assertEqual(self.h.data["active"]["id"], "new_old")
+        self.assertEqual(self.h.data["next"]["id"], "third")
+        self.assertEqual(self.h.data["preview"], {})
+
+        # Restore known active account for UI + Web Playback SDK tests
+        self.h.perform("connect", {"id": "source", "client": self.client, "label": "source", "token": "fake-token-source", "mode": "replace_active"})
+        self.h.publish()
+
+        base = "https://example.test"
+        website = app.build(self.client, base, self.passwd, self.key, self.root)
+        website.state.hub.data = self.h.data
+        website.state.hub.open = self.h.open
+        website.state.hub.publish()
+        with TestClient(website, base_url=base, headers={"Origin": base}) as c:
+            home = c.post("/login", data={"password": self.passwd})
+            self.assertEqual(home.status_code, 200)
+            csp = home.headers.get("Content-Security-Policy", "")
+            self.assertIn("https://sdk.scdn.co", csp)
+            self.assertNotIn("unsafe-inline", csp)
+            self.assertIn('name="mode" value="replace_active"', home.text)
+            self.assertIn('name="mode" value="replace_next"', home.text)
+            self.assertIn("change-acct-btn", home.text)
+            self.assertIn('id="pb-web-sdk"', home.text)
+
+            # Premium account receives short-lived access_token and NEVER refresh_token
+            tok_ok = c.get("/player/sdk_token?side=active")
+            self.assertEqual(tok_ok.status_code, 200)
+            tj = tok_ok.json()
+            self.assertTrue(tj["ok"])
+            self.assertTrue(tj["eligible"])
+            self.assertEqual(tj["access_token"], "fake-access-source")
+            self.assertNotIn("refresh_token", tj)
+
+            # Free tier account is cleanly denied SDK token without error crash
+            self.old.profile["product"] = "free"
+            tok_free = c.get("/player/sdk_token?side=active").json()
+            self.assertFalse(tok_free["ok"])
+            self.assertFalse(tok_free["eligible"])
+            self.assertNotIn("access_token", tok_free)
+            self.old.profile["product"] = "premium"
 
 
 if __name__=="__main__":
