@@ -33,6 +33,32 @@ def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+class MongoState:
+    """Persist encrypted vault and cooldown documents in MongoDB."""
+
+    def __init__(self, uri, collection=None, db_name="mixport"):
+        if collection is None:
+            from pymongo import MongoClient
+            client = MongoClient(uri, serverSelectionTimeoutMS=10000)
+            collection = client.get_default_database(default=db_name)["state"]
+        self.col = collection
+
+    def exists(self, key):
+        return self.col.find_one({"_id": key}, {"_id": 1}) is not None
+
+    def read(self, key):
+        doc = self.col.find_one({"_id": key}, {"data": 1})
+        if not doc:
+            raise FileNotFoundError(key)
+        return doc["data"]
+
+    def persist(self, key, data):
+        self.col.update_one({"_id": key}, {"$set": {"data": data}}, upsert=True)
+
+    def remove(self, key):
+        self.col.delete_one({"_id": key})
+
+
 class ApiError(RuntimeError):
     def __init__(self, status, message):
         self.status = status
@@ -50,10 +76,15 @@ class StopSync(RuntimeError):
 
 class Gate:
     """One request stream, including the token endpoint, for this installation."""
-    def __init__(self, path):
+    def __init__(self, path, store=None):
         self.lock = Lock()
         self.path = path
-        self.until = read(path) if path.exists() else 0
+        self.store = store
+        self.key = path.name
+        if store is not None:
+            self.until = store.read(self.key) if store.exists(self.key) else 0
+        else:
+            self.until = read(path) if path.exists() else 0
         self.next = 0
         self.cancelled = False
 
@@ -80,7 +111,10 @@ class Gate:
                     header = e.headers.get("Retry-After", "")
                     seconds = int(header) if header.isdigit() else 3600
                     self.until = time.time() + max(seconds, 3600 if b"QUOTA_EXCEEDED" in raw else 60)
-                    persist(self.path, self.until)
+                    if self.store is not None:
+                        self.store.persist(self.key, self.until)
+                    else:
+                        persist(self.path, self.until)
                     self.check()
                 if e.code == 403:
                     raise StopSync("Spotify denied access (403). Check Premium, permissions, tier and User Management before retrying.") from None

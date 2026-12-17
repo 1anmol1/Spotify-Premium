@@ -180,6 +180,39 @@ class Tests(unittest.TestCase):
                 self.assertEqual(c.post("/sync",data={"nonce":nonce,"revision":"stale"}).status_code,409)
                 self.assertNotIn("Your library",c.post("/logout",data={"nonce":nonce}).text)
 
+    def test_mongo_store(self):
+        class FakeCollection:
+            def __init__(self):
+                self.docs = {}
+            def find_one(self, query, projection=None):
+                doc = self.docs.get(query["_id"])
+                return dict(doc) if doc else None
+            def update_one(self, query, update, upsert=False):
+                self.docs[query["_id"]] = {"_id": query["_id"], **update["$set"]}
+            def delete_one(self, query):
+                self.docs.pop(query["_id"], None)
+
+        col = FakeCollection()
+        store = s.MongoState("mongodb://unused", collection=col)
+        gate = s.Gate(self.root / "cooldown.json", store=store)
+        s.GATE = gate
+        with patch.object(s, "urlopen", side_effect=HTTPError("x", 429, "", {"Retry-After": "120"}, io.BytesIO(b""))):
+            with self.assertRaises(s.StopSync):
+                gate.request("x")
+        self.assertGreater(s.Gate(self.root / "cooldown.json", store=store).until, time.time() + 100)
+
+        h1 = Hub(self.client, self.key, self.root, store=store)
+        h1.perform("connect", {"id": "source", "client": self.client, "label": "source", "token": "fake-token"})
+        h1.save()
+        self.assertIn("mixport.enc", col.docs)
+        self.assertNotIn("fake-token", col.docs["mixport.enc"]["data"])
+
+        h2 = Hub(self.client, self.key, self.root, store=store)
+        self.assertEqual(h2.data["active"]["id"], "source")
+        h2.perform("erase")
+        self.assertNotIn("mixport.enc", col.docs)
+        self.assertIn("cooldown.json", col.docs)
+
 
 if __name__=="__main__":
     unittest.main()

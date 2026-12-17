@@ -106,11 +106,12 @@ def dashboard(hub, csrf):
     return page("Your library", html)
 
 
-def build(client, origin, password, secret, directory):
-    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+def build(client, origin, password, secret, directory, store=None):
+    if store is None:
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     sp.REDIRECT = origin + "/callback"
-    sp.GATE = sp.Gate(directory / "cooldown.json")
-    hub = Hub(client, secret, directory)
+    sp.GATE = sp.Gate(directory / "cooldown.json", store=store)
+    hub = Hub(client, secret, directory, store=store)
     sessions, attempts, pending, confirms = {}, [], {}, {}
     @asynccontextmanager
     async def lifespan(app):
@@ -266,8 +267,10 @@ def main():
         raise SystemExit("Set SPOTIFY_CLIENT_ID to your dashboard Client ID.")
     if min(len(password),len(secret)) < 32 or password==secret:
         raise SystemExit("Use two separate random secrets of at least 32 characters each.")
-    directory = Path(os.getenv("SYNC_DATA_DIR") or "/var/data/mixport")
-    app = build(cid,origin,password,secret,directory)
+    mongo_uri = os.getenv("MONGODB_URI", "").strip()
+    store = sp.MongoState(mongo_uri) if mongo_uri else None
+    directory = Path(os.getenv("SYNC_DATA_DIR") or ("/tmp/mixport" if store else "/var/data/mixport"))
+    app = build(cid,origin,password,secret,directory,store=store)
     uvicorn.run(app,host=os.getenv("BIND_HOST","127.0.0.1"),port=int(os.getenv("PORT") or 10000),
                 access_log=False,proxy_headers=False)
 

@@ -18,10 +18,16 @@ def blank(client):
 
 
 class Hub:
-    def __init__(self, client, secret, directory):
+    def __init__(self, client, secret, directory, store=None):
         self.path = directory / "mixport.enc"
+        self.store = store
+        self.key = self.path.name
         self.cipher = Fernet(base64.urlsafe_b64encode(hashlib.sha256(secret.encode()).digest()))
-        self.data = json.loads(self.cipher.decrypt(sp.read(self.path).encode())) if self.path.exists() else blank(client)
+        if store is not None:
+            raw = store.read(self.key) if store.exists(self.key) else None
+        else:
+            raw = sp.read(self.path) if self.path.exists() else None
+        self.data = json.loads(self.cipher.decrypt(raw.encode())) if raw is not None else blank(client)
         self.lock = Lock()
         self.jobs = Queue()
         self.busy = False
@@ -44,7 +50,11 @@ class Hub:
         self.view = view
 
     def save(self):
-        sp.persist(self.path, self.cipher.encrypt(json.dumps(self.data).encode()).decode())
+        token = self.cipher.encrypt(json.dumps(self.data).encode()).decode()
+        if self.store is not None:
+            self.store.persist(self.key, token)
+        else:
+            sp.persist(self.path, token)
         self.publish()
 
     def expire(self):
@@ -123,7 +133,10 @@ class Hub:
         active = d["active"]
         dest = d["next"]
         if job == "erase":
-            self.path.unlink(missing_ok=True)
+            if self.store is not None:
+                self.store.remove(self.key)
+            else:
+                self.path.unlink(missing_ok=True)
             self.data = blank(d["client"])
             self.publish()
             self.status = "Local connections and library data erased."

@@ -2,18 +2,16 @@ services:
   - type: web
     name: mixport-personal
     runtime: python
-    plan: starter
+    plan: free
     buildCommand: pip install -r requirements.txt
     startCommand: python app.py
     healthCheckPath: /health
-    disk:
-      name: spotify-library
-      mountPath: /var/data
-      sizeGB: 1
     envVars:
       - key: BIND_HOST
         value: "0.0.0.0"
       - key: SPOTIFY_CLIENT_ID
+        sync: false
+      - key: MONGODB_URI
         sync: false
       - key: SYNC_ADMIN_PASSWORD
         generateValue: true
