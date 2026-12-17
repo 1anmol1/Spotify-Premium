@@ -145,13 +145,25 @@ button:disabled { opacity: .55; cursor: wait; transform: none; }
 /* 3-Pane Spotify Wide Workspace */
 .spotify-shell {
   display: grid;
-  grid-template-columns: var(--left-w, 290px) minmax(0, 1fr) var(--right-w, 300px);
+  grid-template-columns: var(--left-w, 296px) minmax(0, 1fr) var(--right-w, 296px);
   gap: 10px;
   align-items: start;
   transition: grid-template-columns .22s ease;
 }
-.spotify-shell.is-collapsed-left { --left-w: 68px; }
-.spotify-shell.is-collapsed-right { --right-w: 52px; }
+.spotify-shell.is-collapsed-left { --left-w: 72px; }
+.spotify-shell.is-collapsed-right { --right-w: 72px; }
+
+/* Dark Spotify-style thin scrollbars */
+.pl-list, .table-wrap, .live-list {
+  scrollbar-width: thin;
+  scrollbar-color: #3a3a3a transparent;
+}
+.pl-list::-webkit-scrollbar, .table-wrap::-webkit-scrollbar, .live-list::-webkit-scrollbar { width: 6px; height: 6px; }
+.pl-list::-webkit-scrollbar-thumb, .table-wrap::-webkit-scrollbar-thumb, .live-list::-webkit-scrollbar-thumb {
+  background: #3a3a3a; border-radius: 999px;
+}
+.pl-list::-webkit-scrollbar-thumb:hover, .table-wrap::-webkit-scrollbar-thumb:hover { background: #555; }
+.pl-list::-webkit-scrollbar-track, .table-wrap::-webkit-scrollbar-track { background: transparent; }
 
 .canvas {
   background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px; min-width: 0; overflow: hidden;
@@ -177,28 +189,90 @@ button:disabled { opacity: .55; cursor: wait; transform: none; }
   color: #000; font-weight: 800; font-size: 16px;
 }
 
-/* Collapsed Left / Right Rail States */
-.spotify-shell.is-collapsed-left .pane-active { padding: 8px 6px; }
+.rail-btn { display: inline-flex; align-items: center; justify-content: center; }
+.rail-btn[aria-expanded="false"] { color: var(--green-hi); border-color: #2f573c; background: #1b2820; }
+.pin-ico { display: inline-block; vertical-align: -1px; color: var(--green-hi); margin-right: 3px; }
+
+/* Unified Collapsed Left & Right Icon Rail States */
+.spotify-shell.is-collapsed-left .pane-active,
+.spotify-shell.is-collapsed-right .pane-next { padding: 10px 6px; }
+
 .spotify-shell.is-collapsed-left .pane-active .avatar,
 .spotify-shell.is-collapsed-left .pane-active .acct-id,
-.spotify-shell.is-collapsed-left .pane-active .head-actions,
+.spotify-shell.is-collapsed-left .pane-active .head-actions form,
 .spotify-shell.is-collapsed-left .pane-active .create-box,
 .spotify-shell.is-collapsed-left .pane-active .lib-bar,
 .spotify-shell.is-collapsed-left .pane-active .pl-meta,
 .spotify-shell.is-collapsed-left .pane-active .chev,
 .spotify-shell.is-collapsed-left .pane-active .mini-move,
-.spotify-shell.is-collapsed-left .pane-active .inline-songs { display: none !important; }
-.spotify-shell.is-collapsed-left .pane-active .canvas-head { justify-content: center; padding-bottom: 6px; }
-.spotify-shell.is-collapsed-left .pane-active .pl-row { justify-content: center; padding: 5px; }
-
-.spotify-shell.is-collapsed-right .pane-next { padding: 8px 6px; }
-.spotify-shell.is-collapsed-right .pane-next .pane-body,
+.spotify-shell.is-collapsed-left .pane-active .folder-create,
+.spotify-shell.is-collapsed-left .pane-active .folder-empty,
+.spotify-shell.is-collapsed-left .pane-active .pl-group:not(.folder-group) > .inline-songs,
+.spotify-shell.is-collapsed-left .pane-active.acct-empty .pane-body,
+.spotify-shell.is-collapsed-left .pane-active.acct-empty .role-tag,
 .spotify-shell.is-collapsed-right .pane-next .avatar,
 .spotify-shell.is-collapsed-right .pane-next .acct-id,
-.spotify-shell.is-collapsed-right .pane-next .head-actions,
-.spotify-shell.is-collapsed-right .pane-next .role-tag { display: none !important; }
-.spotify-shell.is-collapsed-right .pane-next .canvas-head,
-.spotify-shell.is-collapsed-right .pane-next .pane-bar { justify-content: center; border-bottom: 0; padding-bottom: 0; }
+.spotify-shell.is-collapsed-right .pane-next .head-actions form,
+.spotify-shell.is-collapsed-right .pane-next .create-box,
+.spotify-shell.is-collapsed-right .pane-next .lib-bar,
+.spotify-shell.is-collapsed-right .pane-next .pl-meta,
+.spotify-shell.is-collapsed-right .pane-next .chev,
+.spotify-shell.is-collapsed-right .pane-next .mini-move,
+.spotify-shell.is-collapsed-right .pane-next .folder-create,
+.spotify-shell.is-collapsed-right .pane-next .folder-empty,
+.spotify-shell.is-collapsed-right .pane-next .pl-group:not(.folder-group) > .inline-songs,
+.spotify-shell.is-collapsed-right .pane-next.acct-empty .pane-body,
+.spotify-shell.is-collapsed-right .pane-next.acct-empty .role-tag { display: none !important; }
+
+.spotify-shell.is-collapsed-left .pane-active .canvas-head,
+.spotify-shell.is-collapsed-right .pane-next .canvas-head {
+  flex-direction: column; justify-content: center; align-items: center; gap: 8px; padding-bottom: 10px;
+}
+.spotify-shell.is-collapsed-left .pane-active .acct-top,
+.spotify-shell.is-collapsed-right .pane-next .acct-top {
+  flex: 0 0 auto; justify-content: center; width: auto;
+}
+.spotify-shell.is-collapsed-left .pane-active .pane-bar,
+.spotify-shell.is-collapsed-right .pane-next .pane-bar {
+  justify-content: center; border-bottom: 0; padding-bottom: 0;
+}
+.spotify-shell.is-collapsed-left .pane-active .toggle-create,
+.spotify-shell.is-collapsed-right .pane-next .toggle-create {
+  width: 34px; height: 34px; min-height: 34px; padding: 0; border-radius: 50%;
+  background: var(--card2); color: var(--ink); border: 1px solid #353535;
+}
+.spotify-shell.is-collapsed-left .pane-active .toggle-create:hover,
+.spotify-shell.is-collapsed-right .pane-next .toggle-create:hover {
+  background: #333; color: var(--green-hi);
+}
+.spotify-shell.is-collapsed-left .pane-active .pl-list,
+.spotify-shell.is-collapsed-right .pane-next .pl-list {
+  gap: 6px; padding-right: 0; margin-top: 8px; align-items: center;
+}
+.spotify-shell.is-collapsed-left .pane-active .pl-group,
+.spotify-shell.is-collapsed-right .pane-next .pl-group {
+  background: transparent; border-color: transparent; width: 100%;
+}
+.spotify-shell.is-collapsed-left .pane-active .folder-inner,
+.spotify-shell.is-collapsed-right .pane-next .folder-inner {
+  margin: 0; padding: 6px 0 0; border-left: 0; background: transparent; gap: 6px;
+}
+.spotify-shell.is-collapsed-left .pane-active .pl-row,
+.spotify-shell.is-collapsed-right .pane-next .pl-row {
+  justify-content: center; padding: 4px; border-radius: 8px;
+}
+.spotify-shell.is-collapsed-left .pane-active .pl-row .heart-tile,
+.spotify-shell.is-collapsed-left .pane-active .pl-row .folder-tile,
+.spotify-shell.is-collapsed-left .pane-active .pl-row .pl-thumb,
+.spotify-shell.is-collapsed-right .pane-next .pl-row .heart-tile,
+.spotify-shell.is-collapsed-right .pane-next .pl-row .folder-tile,
+.spotify-shell.is-collapsed-right .pane-next .pl-row .pl-thumb {
+  width: 44px; height: 44px; border-radius: 7px;
+}
+.spotify-shell.is-collapsed-left .pane-active .pl-row.is-selected,
+.spotify-shell.is-collapsed-right .pane-next .pl-row.is-selected {
+  background: #282828; outline: 2px solid var(--green-hi); outline-offset: -2px;
+}
 
 /* Center Bigger Stage */
 .center-stage { padding: 0; overflow: hidden; background: var(--panel); }
@@ -274,7 +348,8 @@ button:disabled { opacity: .55; cursor: wait; transform: none; }
 }
 .folder-tile {
   display: inline-flex; align-items: center; justify-content: center;
-  background: linear-gradient(135deg, #1db95444, #1e2e23); border: 1px solid #1db95466; font-size: 18px;
+  background: linear-gradient(135deg, #1db95433, #1a2820); border: 1px solid #2b6b40;
+  color: var(--green-hi);
 }
 .folder-group { border-color: #274a34; }
 .folder-inner {

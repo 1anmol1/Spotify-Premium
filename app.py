@@ -147,8 +147,25 @@ def render_canvas(side, acct, preview, csrf, rev, has_other):
     role = "Current" if side == "active" else "Destination"
     badge = "Old account" if side == "active" else "New account"
     arrow = "→" if side == "active" else "←"
-    collapse_btn = (f'<button type="button" class="rail-btn" id="toggle-{side}" data-side="{side}" '
-                    f'data-tip="Minimize or maximize {badge} sidebar">{"||\\" if side == "active" else ">|"}</button>')
+    rail_svg = (
+        '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">'
+        '<rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/>'
+        f'<line x1="{"5.5" if side == "active" else "10.5"}" y1="2.5" x2="{"5.5" if side == "active" else "10.5"}" y2="13.5" stroke="currentColor" stroke-width="1.4"/>'
+        '</svg>'
+    )
+    folder_svg = (
+        '<svg viewBox="0 0 20 20" width="19" height="19" aria-hidden="true">'
+        '<path d="M2.5 5.2A1.7 1.7 0 0 1 4.2 3.5h3.7l1.7 1.8h6.2a1.7 1.7 0 0 1 1.7 1.7v7.8a1.7 1.7 0 0 1-1.7 1.7H4.2a1.7 1.7 0 0 1-1.7-1.7V5.2z" '
+        'fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>'
+        '</svg>'
+    )
+    pin_svg = (
+        '<svg class="pin-ico" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true">'
+        '<path d="M9.8 1.5l4.7 4.7-1.4 1.4-1.1-.4-2.8 2.8.4 2.1-1.3 1.3-2.5-2.5-3.4 3.4-1.1-1.1 3.4-3.4L2.2 7.3 3.5 6l2.1.4L8.4 3.6l-.4-1.1 1.8-1z" fill="currentColor"/>'
+        '</svg>'
+    )
+    collapse_btn = (f'<button type="button" class="rail-btn" id="toggle-{side}" data-side="{side}" aria-expanded="true" '
+                    f'data-tip="Minimize or expand {badge} sidebar">{rail_svg}</button>')
     def f(action, label, extra="", kind="", attrs=""):
         return form(csrf, action, label, '<input type="hidden" name="revision" value="' + rev + '">' + extra, kind, attrs)
 
@@ -186,10 +203,10 @@ def render_canvas(side, acct, preview, csrf, rev, has_other):
     liked_group = (f'<div class="pl-group{" is-open" if side == "active" else ""}" data-group="__liked__" data-side="{side}">'
                    f'<div class="{liked_cls}" data-toggle="__liked__" data-open-center="1" data-side="{side}" '
                    f'data-title="Liked Songs" data-owner="{esc(acct[0])}" data-count="{likes_total}" data-dur="{esc(liked_dur)}" data-owned="0" data-cover="" '
-                   f'data-drop-side="{side}" data-drop-target="__liked__" data-search="liked songs">'
+                   f'data-drop-side="{side}" data-drop-target="__liked__" data-search="liked songs" data-tip="Liked Songs · {likes_total} songs">'
                    f'<button type="button" class="chev" data-tip="Expand or minimize songs" aria-expanded="{"true" if side == "active" else "false"}">{"▾" if side == "active" else "▸"}</button>'
                    f'<span class="heart-tile" aria-hidden="true">♥</span>'
-                   f'<div class="pl-meta"><strong>Liked Songs</strong><small>📌 Playlist · {likes_total} songs</small></div></div>'
+                   f'<div class="pl-meta"><strong>Liked Songs</strong><small>{pin_svg} Playlist · {likes_total} songs</small></div></div>'
                    f'<div class="inline-songs"><div class="inline-inner">{render_table(liked, "__liked__", side, has_other)}</div></div></div>')
 
     pl_groups = []
@@ -213,7 +230,7 @@ def render_canvas(side, acct, preview, csrf, rev, has_other):
             f'<div class="pl-group{" is-genre-item" if is_genre_pl else ""}" data-group="{pid}" data-side="{side}">'
             f'<div class="pl-row drop-slot" draggable="true" data-kind="playlist" data-id="{pid}" data-side="{side}" '
             f'data-toggle="{pid}" data-open-center="1" data-title="{pname}" data-owner="{powner}" data-count="{pcount}" data-dur="{esc(pdur)}" data-owned="{"1" if p.get("owned") else "0"}" data-cover="{pcover}" '
-            f'{drop_attr} data-search="{esc(raw_name.lower())}">'
+            f'{drop_attr} data-search="{esc(raw_name.lower())}" data-tip="{display_name} · {pcount} songs">'
             f'<button type="button" class="chev" data-tip="Expand or minimize songs" aria-expanded="false">▸</button>'
             f'{cover_html(p.get("cover"), "pl-thumb")}'
             f'<div class="pl-meta"><strong>{display_name}</strong><small>{sub_label}</small></div>'
@@ -243,9 +260,9 @@ def render_canvas(side, acct, preview, csrf, rev, has_other):
     folder_open = bool(genre_pl_groups)
     folder_html = (
         f'<div class="pl-group folder-group{" is-open" if folder_open else ""}" data-group="__generes__" data-side="{side}">'
-        f'<div class="pl-row" data-toggle="__generes__" data-side="{side}" data-search="generes folder">'
+        f'<div class="pl-row" data-toggle="__generes__" data-side="{side}" data-search="generes folder" data-tip="Generes folder · {len(genre_pl_groups)} playlists">'
         f'<button type="button" class="chev" data-tip="Expand or minimize Generes folder" aria-expanded="{"true" if folder_open else "false"}">{"▾" if folder_open else "▸"}</button>'
-        f'<span class="folder-tile" aria-hidden="true">📁</span>'
+        f'<span class="folder-tile" aria-hidden="true">{folder_svg}</span>'
         f'<div class="pl-meta"><strong>Generes</strong><small>Folder · {len(genre_pl_groups)} genre playlists</small></div></div>'
         f'<div class="inline-songs"><div class="inline-inner folder-inner">{folder_body}{folder_create}</div></div></div>'
     )

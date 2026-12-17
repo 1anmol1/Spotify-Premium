@@ -91,29 +91,24 @@ if (document.querySelector("#busy")) {
   }, 900);
 }
 
-// Sidebar Minimize / Maximize (Left Your Library & Right Destination)
+// Sidebar Minimize / Maximize (Symmetrical Left & Right Spotify Rails)
 const shell = document.querySelector("#spotify-shell");
-const btnLeft = document.querySelector("#toggle-active");
-const btnRight = document.querySelector("#toggle-next");
-if (shell && btnLeft) {
-  if (localStorage.getItem("mixport_left") === "1") shell.classList.add("is-collapsed-left");
-  btnLeft.addEventListener("click", () => {
-    const collapsed = shell.classList.toggle("is-collapsed-left");
-    localStorage.setItem("mixport_left", collapsed ? "1" : "0");
-  });
-}
-if (shell && btnRight) {
-  if (localStorage.getItem("mixport_right") === "1") shell.classList.add("is-collapsed-right");
-  const syncRightArrow = () => {
-    btnRight.textContent = shell.classList.contains("is-collapsed-right") ? "<|" : ">|";
+const bindRailToggle = (btn, cls, key, label) => {
+  if (!shell || !btn) return;
+  const syncState = collapsed => {
+    btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+    btn.setAttribute("data-tip", collapsed ? `Expand ${label} sidebar` : `Minimize ${label} sidebar`);
   };
-  syncRightArrow();
-  btnRight.addEventListener("click", () => {
-    const collapsed = shell.classList.toggle("is-collapsed-right");
-    localStorage.setItem("mixport_right", collapsed ? "1" : "0");
-    syncRightArrow();
+  if (localStorage.getItem(key) === "1") shell.classList.add(cls);
+  syncState(shell.classList.contains(cls));
+  btn.addEventListener("click", () => {
+    const collapsed = shell.classList.toggle(cls);
+    localStorage.setItem(key, collapsed ? "1" : "0");
+    syncState(collapsed);
   });
-}
+};
+bindRailToggle(document.querySelector("#toggle-active"), "is-collapsed-left", "mixport_left", "Old account");
+bindRailToggle(document.querySelector("#toggle-next"), "is-collapsed-right", "mixport_right", "New account");
 
 // Center Stage: Playlist Detail & Individual Song Detail + List/Compact Switcher
 const centerStage = document.querySelector("#center-stage");
@@ -246,10 +241,20 @@ if (backPlBtn) {
   });
 }
 
-// Toggle + Create playlist box
+// Toggle + Create playlist box (expands collapsed rail automatically so input is visible)
 document.querySelectorAll(".toggle-create").forEach(btn => {
   btn.addEventListener("click", () => {
-    const box = document.querySelector(`[data-create-box="${btn.dataset.side}"]`);
+    const side = btn.dataset.side;
+    if (shell) {
+      const cls = side === "next" ? "is-collapsed-right" : "is-collapsed-left";
+      if (shell.classList.contains(cls)) {
+        shell.classList.remove(cls);
+        localStorage.setItem(side === "next" ? "mixport_right" : "mixport_left", "0");
+        const toggleBtn = document.querySelector(`#toggle-${side}`);
+        if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "true");
+      }
+    }
+    const box = document.querySelector(`[data-create-box="${side}"]`);
     if (box) {
       box.hidden = !box.hidden;
       const inp = box.querySelector('input[name="name"]');
