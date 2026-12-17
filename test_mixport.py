@@ -38,10 +38,20 @@ class Account:
                 pl['snapshot_id']=str(int(pl['snapshot_id'])+1)
                 return {}
             if m=='POST':
-                pl['songs'].extend(body['uris'])
+                pos = body.get('position')
+                if pos is None:
+                    pl['songs'].extend(body['uris'])
+                else:
+                    for offset, u in enumerate(body['uris']):
+                        pl['songs'].insert(pos + offset, u)
                 pl['snapshot_id']=str(int(pl['snapshot_id'])+1)
                 return {}
             return dict(items=[{'item':{'uri':t}} for t in pl['songs']],next=None)
+        if p=='/search':
+            return {'playlists':{'items':[
+                {'name':'Best Phonk Gym Mix','description':'brazilian phonk vibes','owner':{'id':'other_user'}},
+                {'name':'Spotify Editorial','description':'rock','owner':{'id':'spotify'}},
+            ]}}
         if p.startswith('/playlists/'):
             pl=self.playlists[p.split('/')[2]]
             if m=='PUT': pl.update(body)
@@ -278,6 +288,37 @@ class Tests(unittest.TestCase):
         self.h.perform("create_playlist", {"side": "next", "name": "my mix"})
         self.assertEqual(len(self.new.playlists), count_before)
         self.assertIn("duplicate prevented", self.h.status)
+
+    def test_dev_api_password_dedupe_and_public_genre(self):
+        # 1. Duplicate song detection & single-copy removal in owned playlist
+        self.old.playlists["mylist"]["songs"] = [track("a"), track("b"), track("a")]
+        self.h.perform("sync")
+        pl_tracks = self.h.data["preview"]["playlists"][0]["tracks"]
+        self.assertFalse(pl_tracks[0]["duplicate"])
+        self.assertTrue(pl_tracks[2]["duplicate"])
+        self.h.perform("dedupe_playlist", {"side": "active", "pid": "mylist", "uri": track("a")})
+        self.assertEqual(self.old.playlists["mylist"]["songs"], [track("a"), track("b")])
+
+        # 2. Public user playlist search produces clean single-word genre
+        self.h.data["rules"] = ""
+        self.h.data["auto"] = True
+        self.h.data["smart"] = True
+        self.h.perform("sync")
+        self.assertTrue(any(p["name"] == "Liked · Phonk" for p in self.old.playlists.values()))
+        self.assertIn(track("a"), self.h.data["genre_cache"])
+
+        # 3. Developer API change requires dashboard password verified server-side
+        base = "https://example.test"
+        website = app.build(self.client, base, self.passwd, self.key, self.root)
+        with TestClient(website, base_url=base, headers={"Origin": base}) as c:
+            login = c.post("/login", data={"password": self.passwd})
+            nonce = re.search('name="nonce" value="([^"]+)"', login.text)[1]
+            self.assertNotIn(self.passwd, login.text)
+            bad = c.post("/authorize", data={"nonce": nonce, "client": "b" * 32, "admin_password": "wrong"})
+            self.assertEqual(bad.status_code, 401)
+            ok = c.post("/authorize", data={"nonce": nonce, "client": "b" * 32, "admin_password": self.passwd})
+            self.assertEqual(ok.status_code, 200)
+            self.assertIn("Continue to Spotify", ok.text)
 
 
 if __name__=="__main__":

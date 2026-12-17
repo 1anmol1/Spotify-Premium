@@ -70,12 +70,12 @@ def cover_html(url, cls="cover"):
     return f'<span class="{cls} fallback" aria-hidden="true">♪</span>'
 
 
-def render_rows(tracks, list_id, side, has_other, hidden=False):
+def render_rows(tracks, list_id, side, has_other, hidden=False, owned_pl=False):
     arrow = "→" if side == "active" else "←"
     hid = " hidden" if hidden else ""
     if not tracks:
         return (f'<tbody class="track-group" data-list-id="{esc(list_id)}"{hid}>'
-                f'<tr><td colspan="6" class="empty-cell">No songs loaded yet. Click Refresh covers above.</td></tr></tbody>')
+                f'<tr><td colspan="6" class="empty-cell">No songs loaded yet. Click ↻ Sync above.</td></tr></tbody>')
     rows = []
     for idx, t in enumerate(tracks, 1):
         uri = esc(t.get("uri", ""))
@@ -85,18 +85,23 @@ def render_rows(tracks, list_id, side, has_other, hidden=False):
         album = esc(t.get("album", ""))
         added = esc(t.get("added_at", ""))
         dur = esc(t.get("duration", ""))
-        btn = (f'<button type="button" class="mini-move" data-move-kind="track" data-move-id="{uri}" '
-               f'data-move-side="{side}" title="Transfer song">{arrow}</button>' if has_other else "")
+        dup = bool(t.get("duplicate"))
+        dup_badge = '<span class="dup-badge">Duplicate</span>' if dup else ""
+        dedupe_btn = (f'<button type="button" class="mini-dedupe" data-dedupe-side="{side}" '
+                      f'data-dedupe-pid="{esc(list_id)}" data-dedupe-uri="{uri}" '
+                      f'title="Remove duplicate song from playlist">✕</button>' if (dup and owned_pl) else "")
+        move_btn = (f'<button type="button" class="mini-move" data-move-kind="track" data-move-id="{uri}" '
+                    f'data-move-side="{side}" title="Transfer song">{arrow}</button>' if has_other else "")
         rows.append(
-            f'<tr class="track-row" draggable="true" data-kind="track" data-id="{uri}" data-side="{side}" '
+            f'<tr class="track-row{" is-dup" if dup else ""}" draggable="true" data-kind="track" data-id="{uri}" data-side="{side}" '
             f'data-artist="{artist_attr}" data-search="{esc((name + " " + artists + " " + album).lower())}">'
             f'<td class="col-num">{idx}</td>'
             f'<td class="col-title"><div class="tcell">{cover_html(t.get("cover"), "tcover")}'
-            f'<div class="tmeta"><strong>{name}</strong><small>{artists}</small></div></div></td>'
+            f'<div class="tmeta"><strong>{name}{dup_badge}</strong><small>{artists}</small></div></div></td>'
             f'<td class="col-album">{album}</td>'
             f'<td class="col-date">{added}</td>'
             f'<td class="col-dur">{dur}</td>'
-            f'<td class="col-act">{btn}</td></tr>'
+            f'<td class="col-act"><div class="act-wrap">{dedupe_btn}{move_btn}</div></td></tr>'
         )
     return f'<tbody class="track-group" data-list-id="{esc(list_id)}"{hid}>' + "".join(rows) + "</tbody>"
 
@@ -161,7 +166,7 @@ def render_canvas(side, acct, preview, csrf, rev, auto, smart, rules, has_other)
             f'<div class="pl-meta"><strong>{pname}</strong><small>Playlist · {powner}{cnt_str}</small></div>'
             f'{move_btn}</div>'
         )
-        tbodies.append(render_rows(p.get("tracks") or [], pid, side, has_other, hidden=True))
+        tbodies.append(render_rows(p.get("tracks") or [], pid, side, has_other, hidden=True, owned_pl=bool(p.get("owned"))))
 
     table = (f'<div class="table-wrap"><table class="sp-table">'
              f'<thead><tr><th class="col-num">#</th><th>Title</th><th class="col-album">Album</th>'
@@ -170,9 +175,9 @@ def render_canvas(side, acct, preview, csrf, rev, auto, smart, rules, has_other)
 
     chk = "checked" if smart else ""
     cat_open = " open" if auto else ""
-    cat_box = (f'<details class="cat-box"{cat_open}><summary>Auto-categorize likes into genres '
+    cat_box = (f'<details class="cat-box"{cat_open}><summary>Auto-categorize likes into single-word genres '
                f'{"(On)" if auto else "(Off)"}</summary>'
-               f'<p class="note">Runs locally in Python using built-in genre matching + your custom rules—works on both accounts.</p>'
+               f'<p class="note">Checks your custom rules, built-in genre catalog, and public Spotify user playlists to pick a clean single-word genre per song—works on both accounts.</p>'
                + f(en_act, "Save & enable auto-categorize",
                    f'<label class="chk"><input type="checkbox" name="smart" value="1" {chk}> Use built-in smart genre matcher</label>'
                    f'<label>Custom rules (one Genre = Artist per line)<textarea class="rules-box" data-side="{side}" name="rules" rows="3" maxlength="5000" '
@@ -237,12 +242,19 @@ def dashboard(hub, csrf):
     html += '</section>'
 
     if active:
+        html += ('<form id="dedupe-form" action="/dedupe_playlist" method="post" hidden>'
+                 f'<input type="hidden" name="nonce" value="{csrf}">'
+                 f'<input type="hidden" name="revision" value="{v["rev"]}">'
+                 '<input type="hidden" name="side" value="active">'
+                 '<input type="hidden" name="pid" value="">'
+                 '<input type="hidden" name="uri" value=""></form>')
         html += '<details><summary>Merge songs into Library mix</summary><p>Combine Liked Songs and owned playlists into one private <b>Library mix</b> playlist (max 10,000 tracks, skips episodes).</p>' + f("merge", "Update Library mix") + '</details>'
-        html += ('<details><summary>Change developer app</summary><p>Register this exact callback under another eligible Spotify app:</p>'
-                 f'<code>{esc(sp.REDIRECT)}</code>' + f("authorize", "Authorize replacement app",
-                 '<label>Replacement Client ID<input name="client" pattern="[a-fA-F0-9]{32}" required></label>') +
+        html += ('<section><h2>Change Spotify Developer API (Password Required)</h2><p>Current App ID ends in <b>…' + esc(v["client"][-6:]) + '</b>. Register this exact callback on your replacement Spotify app:</p>'
+                 f'<code>{esc(sp.REDIRECT)}</code>' + f("authorize", "Authorize replacement developer app",
+                 '<label>Replacement Client ID (32 hex chars)<input name="client" pattern="[a-fA-F0-9]{32}" required></label>'
+                 '<label>Dashboard password (verified server-side)<input name="admin_password" type="password" autocomplete="current-password" required></label>') +
                  '<p>Optional: prepare a 1-hour encrypted snapshot before switching.</p>'
-                 + f("snapshot", "Prepare temporary snapshot", kind="sub") + '</details>')
+                 + f("snapshot", "Prepare temporary snapshot", kind="sub") + '</section>')
     html += ('<details><summary>Disconnect &amp; erase data</summary><p>Remove all local/database connections, rules, snapshots, and state.</p>'
              + f("erase", "Disconnect and erase", '<label>Type ERASE<input name="decision" required pattern="ERASE"></label>', "danger") + '</details>')
     html += f("logout", "Sign out of dashboard", kind="sub")
@@ -370,6 +382,13 @@ def build(client, origin, password, secret, directory, store=None):
             response.delete_cookie(COOKIE,secure=True,httponly=True,samesite="lax")
             return response
         if path == "/authorize":
+            if "client" in data:
+                attempts[:] = [t for t in attempts if t > now - 300]
+                if len(attempts) >= 8:
+                    return message("Too many password attempts. Wait five minutes.", 429)
+                if not secrets.compare_digest(password.encode(), data.get("admin_password", "").encode()):
+                    attempts.append(now)
+                    return message("Enter your dashboard password to change the developer app.", 401)
             cid = data.get("client",hub.view["client"]).strip().lower()
             if not re.fullmatch("[a-f0-9]{32}",cid):
                 return message("Enter the 32-character Client ID.")
@@ -399,6 +418,9 @@ def build(client, origin, password, secret, directory, store=None):
         elif path == "/create_playlist":
             payload = {"side": data.get("side", "active"), "name": data.get("name", "")}
             error = hub.submit("create_playlist", payload, data.get("revision", ""))
+        elif path == "/dedupe_playlist":
+            payload = {"side": data.get("side", "active"), "pid": data.get("pid", ""), "uri": data.get("uri", "")}
+            error = hub.submit("dedupe_playlist", payload, data.get("revision", ""))
         elif path in ("/transfer","/recover","/cancel","/merge","/sync","/sync_target","/pause","/pause_target","/snapshot","/erase","/accept"):
             if path in ("/erase","/accept") and data.get("decision") != path[1:].upper():
                 return message("Type the confirmation word.")

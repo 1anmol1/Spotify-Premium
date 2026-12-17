@@ -112,7 +112,7 @@ class Hub:
                 if time.monotonic() < self.last_click + 15 and self.last_click:
                     return "Wait 15 seconds between manual jobs."
                 self.last_click = time.monotonic()
-            elif job in ("move", "create_playlist"):
+            elif job in ("move", "create_playlist", "dedupe_playlist"):
                 if time.monotonic() < self.last_click + 2 and self.last_click:
                     return "Wait a moment before the next move."
                 self.last_click = time.monotonic()
@@ -257,6 +257,23 @@ class Hub:
             else:
                 d["preview"] = prev
             self.status = (f"Created playlist '{pl['name']}'." if created else f"Playlist '{pl['name']}' already exists — duplicate prevented.")
+            d["last"] = stamp()
+            return
+        if job == "dedupe_playlist":
+            side = (arg or {}).get("side", "active")
+            pid = (arg or {}).get("pid", "")
+            uri = (arg or {}).get("uri", "")
+            acct = dest if (side == "next" and dest) else active
+            api, profile = self.open(acct)
+            self.step(40, "Removing duplicate song…")
+            res = sp.remove_duplicate_from_playlist(api, profile, pid, uri)
+            self.step(80, "Refreshing playlist…")
+            prev = sp.preview_library(api, profile)
+            if acct is dest:
+                dest["preview"] = prev
+            else:
+                d["preview"] = prev
+            self.status = res["message"]
             d["last"] = stamp()
             return
         if job in ("transfer", "recover"):

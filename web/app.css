@@ -250,13 +250,22 @@ button:disabled { opacity: .55; cursor: wait; transform: none; }
 .col-num { width: 26px; color: var(--muted); text-align: center; }
 .col-album, .col-date, .col-dur { color: var(--muted); white-space: nowrap; }
 .col-dur { text-align: right; }
-.col-act { width: 34px; text-align: right; }
+.col-act { width: 68px; text-align: right; }
+.act-wrap { display: inline-flex; gap: 4px; align-items: center; justify-content: flex-end; }
+.dup-badge {
+  display: inline-block; margin-left: 6px; padding: 1px 6px; font-size: 10px;
+  font-weight: 700; border-radius: 999px; background: #e2213433; color: #ff7a85;
+  border: 1px solid #e2213488; vertical-align: middle;
+}
+.track-row.is-dup { background: #29181b; }
 .empty-cell { text-align: center; color: var(--muted); padding: 18px 8px; }
-.mini-move {
+.mini-move, .mini-dedupe {
   width: auto; min-height: 28px; padding: 3px 9px; font-size: 12px;
   background: #2c2c2c; color: var(--green-hi); border: 1px solid #3d3d3d;
 }
 .mini-move:hover { background: var(--green); color: #000; }
+.mini-dedupe { color: #ff7a85; border-color: #6b2931; }
+.mini-dedupe:hover { background: var(--danger); color: #fff; }
 
 .cat-box { margin: 10px 0 0; padding: 10px 12px; background: #191919; border-radius: 10px; }
 .cat-box summary { font-size: 13px; }

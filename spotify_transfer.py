@@ -269,9 +269,14 @@ def preview_library(api, profile, limit=25, playlist_items=10):
             loaded += 1
             try:
                 rows = api.call("GET", f"/playlists/{p['id']}/items?limit=25&additional_types=track,episode") or {}
+                seen_uris, seen_keys = set(), set()
                 for row in rows.get("items") or []:
                     card = track_card(entry(row), row.get("added_at", ""))
                     if card:
+                        sig = (card["name"].casefold(), card["artist"].casefold())
+                        card["duplicate"] = (card["uri"] in seen_uris) or (sig in seen_keys)
+                        seen_uris.add(card["uri"])
+                        seen_keys.add(sig)
                         pl_tracks.append(card)
             except Exception:
                 pass
@@ -434,7 +439,7 @@ BUILTIN_GENRES = {
         "harrdy sandhu", "guru randhawa", "ammy virk", "gippy grewal", "parmish verma",
         "garry sandhu", "babbu maan", "gurinder gill", "talwiinder",
     },
-    "Hip Hop": {
+    "Rap": {
         "divine", "eminem", "drake", "kendrick lamar", "travis scott", "kanye west", "j. cole",
         "future", "metro boomin", "21 savage", "kr$na", "seedhe maut", "raftaar", "ikka",
         "mc stan", "emiway bantai", "lil baby", "post malone", "50 cent", "snoop dogg", "ice cube",
@@ -445,10 +450,12 @@ BUILTIN_GENRES = {
         "katy perry", "rihanna", "shawn mendes", "boney m.", "sia", "adele", "charlie puth",
         "lady gaga", "selena gomez", "camila cabello", "katseye",
     },
-    "Phonk / Electronic": {
-        "tokyophile", "kordhell", "dvrst", "interworld", "alan walker", "marshmello",
-        "calvin harris", "david guetta", "avicii", "martin garrix", "kygo", "zedd",
-        "skrillex", "fred again..", "daft punk", "the chainsmokers",
+    "Phonk": {
+        "tokyophile", "kordhell", "dvrst", "interworld",
+    },
+    "Electronic": {
+        "alan walker", "marshmello", "calvin harris", "david guetta", "avicii", "martin garrix",
+        "kygo", "zedd", "skrillex", "fred again..", "daft punk", "the chainsmokers",
     },
     "Indie": {
         "prateek kuhad", "anuv jain", "the local train", "when chai met toast", "ritviz",
@@ -458,7 +465,7 @@ BUILTIN_GENRES = {
         "coldplay", "imagine dragons", "linkin park", "queen", "nirvana", "metallica",
         "ac/dc", "green day", "foo fighters", "radiohead", "onerepublic", "the beatles",
     },
-    "R&B": {
+    "Soul": {
         "sza", "frank ocean", "khalid", "daniel caesar", "h.e.r.", "brent faiyaz",
         "summer walker", "bryson tiller", "the kid laroi", "doja cat",
     },
@@ -468,6 +475,35 @@ for _genre, _artists in BUILTIN_GENRES.items():
     for _artist in _artists:
         _ARTIST_TO_GENRE.setdefault(_artist, set()).add(_genre)
 
+GENRE_KEYWORDS = {
+    "Bollywood": ("bollywood", "hindi", "desi", "filmi"),
+    "Punjabi": ("punjabi", "panjabi", "bhangra"),
+    "Rap": ("rap", "hiphop", "hip-hop", "hip hop", "trap", "drill"),
+    "Pop": ("pop", "synthpop", "dancepop"),
+    "Kpop": ("kpop", "k-pop"),
+    "Phonk": ("phonk", "montagem", "ritmado"),
+    "Electronic": ("edm", "electronic", "house", "techno", "trance", "dubstep", "synthwave", "dance"),
+    "Indie": ("indie", "alternative"),
+    "Rock": ("rock", "punk", "grunge"),
+    "Soul": ("soul", "r&b", "rnb"),
+    "Lofi": ("lofi", "lo-fi"),
+    "Romantic": ("romantic", "romance", "love"),
+    "Sad": ("sad", "heartbreak"),
+    "Workout": ("workout", "gym", "fitness"),
+    "Party": ("party", "club", "banger"),
+    "Chill": ("chill", "vibes", "relax"),
+    "Jazz": ("jazz",),
+    "Metal": ("metal",),
+    "Classical": ("classical",),
+    "Devotional": ("devotional", "bhajan", "sufi"),
+    "Folk": ("folk",),
+    "Country": ("country",),
+    "Latin": ("latin", "reggaeton"),
+    "Reggae": ("reggae",),
+    "Blues": ("blues",),
+    "Ambient": ("ambient",),
+}
+
 
 def classify_builtin(artist_names, title=""):
     matched = set()
@@ -475,11 +511,57 @@ def classify_builtin(artist_names, title=""):
         matched.update(_ARTIST_TO_GENRE.get(name, ()))
     if not matched and title:
         low = title.casefold()
-        if any(k in low for k in ("montagem", "phonk", "ritmado", "slowed", "sped up")):
-            matched.add("Phonk / Electronic")
+        if any(k in low for k in ("montagem", "phonk", "ritmado")):
+            matched.add("Phonk")
         elif "lofi" in low or "lo-fi" in low:
-            matched.add("Lo-fi")
+            matched.add("Lofi")
     return matched
+
+
+def classify_from_public_playlists(api, song_name, artist_names):
+    """Search public user-created playlists on Spotify to infer a single-word genre."""
+    q = f"{song_name} {artist_names[0] if artist_names else ''}".strip()[:80]
+    if not q:
+        return ""
+    res = api.call("GET", "/search?" + urlencode({"q": q, "type": "playlist", "limit": 10})) or {}
+    items = (res.get("playlists") or {}).get("items") or []
+    scores = Counter()
+    for pl in items:
+        if not pl:
+            continue
+        owner_id = (pl.get("owner") or {}).get("id", "")
+        name = (pl.get("name") or "").strip()
+        desc = (pl.get("description") or "").strip()
+        if owner_id == "spotify" or name.startswith("Liked ·"):
+            continue
+        nlow, dlow = name.casefold(), desc.casefold()
+        for genre, words in GENRE_KEYWORDS.items():
+            for w in words:
+                pat = r"\b" + re.escape(w) + r"\b"
+                if re.search(pat, nlow):
+                    scores[genre] += 3
+                if re.search(pat, dlow):
+                    scores[genre] += 1
+    return scores.most_common(1)[0][0] if scores else ""
+
+
+def remove_duplicate_from_playlist(api, profile, pid, uri):
+    """Remove one duplicate occurrence of a song from an owned playlist."""
+    if not item_uri({"uri": uri}, ["track", "episode"]):
+        raise StopSync("Invalid track URI.")
+    target = api.call("GET", f"/playlists/{pid}?fields=id,name,owner(id)")
+    if (target.get("owner") or {}).get("id") != profile["id"]:
+        raise StopSync("You can only remove duplicates from playlists you own.")
+    rows = [entry(row).get("uri") for row in playlist_rows(api, pid)]
+    indices = [i for i, r in enumerate(rows) if r == uri]
+    if not indices:
+        return {"removed": 0, "message": "Track was not found in this playlist."}
+    api.call("DELETE", f"/playlists/{pid}/items", {"items": [{"uri": uri}]})
+    if len(indices) > 1:
+        api.call("POST", f"/playlists/{pid}/items", {"uris": [uri], "position": indices[0]})
+        return {"removed": len(indices) - 1,
+                "message": f"Removed {len(indices) - 1} duplicate copy from '{target.get('name', 'playlist')}'."}
+    return {"removed": 1, "message": f"Removed duplicate song from '{target.get('name', 'playlist')}'."}
 
 
 def create_playlist_unique(api, profile, name):
@@ -575,6 +657,8 @@ def sync_genres(api, profile, state, commit, progress=None):
     registry = state.setdefault("genres", {})
     rules = parse_rules(state.get("rules", ""))
     smart = bool(state.get("smart", False))
+    cache = state.setdefault("genre_cache", {})
+    lookups = 0
     tracks = {}
     groups = {}
     track_previews = []
@@ -592,6 +676,19 @@ def sync_genres(api, profile, state, commit, progress=None):
             labels.update(rules.get(name, ()))
         if not labels and smart:
             labels.update(classify_builtin(artist_names, song.get("name", "")))
+            if not labels and cache.get(uri):
+                labels.add(cache[uri])
+            if not labels and lookups < 20:
+                lookups += 1
+                try:
+                    found = classify_from_public_playlists(api, song.get("name", ""), artist_names)
+                except (StopSync, SignInNeeded):
+                    raise
+                except Exception:
+                    found = ""
+                if found:
+                    cache[uri] = found
+                    labels.add(found)
         tracks[uri] = labels
         if len(track_previews) < 25:
             card = track_card(song, (row or {}).get("added_at", ""))

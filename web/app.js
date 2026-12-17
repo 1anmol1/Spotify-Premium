@@ -54,7 +54,7 @@ if (document.querySelector("#busy")) {
         if (phase) phase.textContent = data.progress.phase || "Working…";
         if (pct) pct.textContent = `${data.progress.pct || 0}%`;
       }
-      if (!data.busy && !document.querySelector("details[open],input:focus,textarea:focus")) {
+      if (!data.busy && !document.querySelector("input:focus,textarea:focus")) {
         clearInterval(timer);
         window.location.replace("/");
       }
@@ -162,5 +162,17 @@ document.querySelectorAll(".mini-move").forEach(btn => {
       ? ((selectedDst && selectedDst.dataset.dropTarget) || "__liked__")
       : "";
     submitMove(srcSide, btn.dataset.moveKind, btn.dataset.moveId, targetPid);
+  });
+});
+
+const dedupeForm = document.querySelector("#dedupe-form");
+document.querySelectorAll(".mini-dedupe").forEach(btn => {
+  btn.addEventListener("click", event => {
+    event.stopPropagation();
+    if (!dedupeForm || !navigator.onLine) return;
+    dedupeForm.querySelector('[name="side"]').value = btn.dataset.dedupeSide || "active";
+    dedupeForm.querySelector('[name="pid"]').value = btn.dataset.dedupePid || "";
+    dedupeForm.querySelector('[name="uri"]').value = btn.dataset.dedupeUri || "";
+    dedupeForm.requestSubmit ? dedupeForm.requestSubmit() : dedupeForm.submit();
   });
 });
