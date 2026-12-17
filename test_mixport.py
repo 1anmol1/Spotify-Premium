@@ -790,10 +790,10 @@ class Tests(unittest.TestCase):
             self.assertEqual(len(self.new.playlists), 1)
             self.assertIn(track("b"), self.new.items)
 
-            # Fragment endpoint returns updated canvases showing transferred violet state + Already transferred badge
+            # Fragment endpoint returns updated canvases showing transferred violet state without "Already transferred" text
             frag = c.get("/library_fragment").json()
             self.assertIn("is-transferred", frag["next_html"])
-            self.assertIn("Already transferred", frag["next_html"])
+            self.assertNotIn("Already transferred", frag["next_html"])
 
             # Undo the playlist transfer cleanly -> removes destination copy via /playlists/{pid}/followers
             u1 = c.post("/undo", headers={"X-Mixport-Async": "1"}, data={"nonce": nonce, "job_id": j1["job_id"]}).json()

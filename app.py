@@ -280,8 +280,7 @@ def render_canvas(side, acct, preview, csrf, rev, has_other, allow_g=False, tran
             prob_badges.append('<span class="pl-prob-pill is-empty" data-tip="Empty playlist">Empty</span>')
         prob_html = "".join(prob_badges)
         sub_label = f"Genre · {pcount} songs" if is_genre_pl else f"Playlist · {powner} · {pcount} songs"
-        xfer_badge = '<span class="xfer-done-pill" data-tip="Already exists on opposite account">Already transferred</span>' if is_transferred else ""
-        move_tip = "Already transferred — click to check & sync missing songs" if is_transferred else "Transfer playlist to opposite account"
+        move_tip = "Click to check & sync missing songs" if is_transferred else "Transfer playlist to opposite account"
         move_btn = (f'<button type="button" class="mini-move" data-move-kind="playlist" data-move-id="{pid}" '
                     f'data-move-side="{side}" data-transferred="{"1" if is_transferred else "0"}" data-tip="{move_tip}">{arrow}</button>' if has_other else "")
         drop_attr = f' data-drop-side="{side}" data-drop-target="{pid}"'
@@ -290,10 +289,10 @@ def render_canvas(side, acct, preview, csrf, rev, has_other, allow_g=False, tran
             f'<div class="pl-group{" is-genre-item" if is_genre_pl else ""}{" is-transferred" if is_transferred else ""}{" has-problem" if prob_badges else ""}" data-group="{pid}" data-side="{side}" data-transferred="{"1" if is_transferred else "0"}">'
             f'<div class="pl-row drop-slot" draggable="true" data-kind="playlist" data-id="{pid}" data-uri="{esc(p.get("uri", ""))}" data-side="{side}" '
             f'data-toggle="{pid}" data-open-center="1" data-title="{pname}" data-owner="{powner}" data-count="{pcount}" data-dur="{esc(pdur)}" data-owned="{"1" if p.get("owned") else "0"}" data-cover="{pcover}" data-dup-count="{dup_cnt}" data-diff-users="{esc(", ".join(diff_names))}" data-transferred="{"1" if is_transferred else "0"}" '
-            f'{drop_attr} data-search="{esc(raw_name.lower())}" data-tip="{display_name} · {pcount} songs{" · Already transferred" if is_transferred else ""}">'
+            f'{drop_attr} data-search="{esc(raw_name.lower())}" data-tip="{display_name} · {pcount} songs">'
             f'<button type="button" class="chev" data-tip="Expand or minimize songs" aria-expanded="false">▸</button>'
             f'{cover_html(p.get("cover"), "pl-thumb")}'
-            f'<div class="pl-meta"><strong>{display_name} {xfer_badge}</strong><small>{sub_label}</small>{f"<div class=\"pl-prob-row\">{prob_html}</div>" if prob_html else ""}</div>'
+            f'<div class="pl-meta"><strong>{display_name}</strong><small>{sub_label}</small>{f"<div class=\"pl-prob-row\">{prob_html}</div>" if prob_html else ""}</div>'
             f'{move_btn}</div>'
             f'<div class="inline-songs"><div class="inline-inner">{tracks_html}</div></div></div>'
         )
@@ -874,81 +873,110 @@ def dashboard_settings(hub, nav):
 
 
 def dashboard_about(nav=None):
-    """Render an accessible visual side-by-side overview of Mixport features."""
-    body = """<section class="about-hero">
+    """Render actual ditto Mixport UI example screens side-by-side."""
+    folder_svg = (
+        '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">'
+        '<path d="M2.5 5.2A1.7 1.7 0 0 1 4.2 3.5h3.7l1.7 1.8h6.2a1.7 1.7 0 0 1 1.7 1.7v7.8a1.7 1.7 0 0 1-1.7 1.7H4.2a1.7 1.7 0 0 1-1.7-1.7V5.2z" '
+        'fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>'
+    )
+    body = f"""<section class="about-hero">
 <h2>What is Mixport?</h2>
-<p>Mixport is a private, installable Spotify library workspace built on the official Spotify Web API. Transfer your saved songs, playlists, albums, podcasts, and followed artists between your own Spotify accounts, reorganize songs across playlists by drag-and-drop, group songs into genre playlists, and keep shared playlists free of duplicate tracks.</p>
+<p>Mixport is a private, installable Spotify library workspace built on the official Spotify Web API. Transfer saved songs, playlists, albums, and follows between <b>Account 1</b> and <b>Account 2</b>, drag playlists into folders, clean exact duplicate tracks, and stream in-browser.</p>
 <div class="about-steps">
   <div class="about-step"><span>1</span><strong>Sign in safely</strong><small>Admin sets up login email/password accounts; Spotify tokens stay encrypted.</small></div>
-  <div class="about-step"><span>2</span><strong>Connect libraries</strong><small>Link Old and New Spotify accounts, or add extra accounts into Multi-Account Sync.</small></div>
-  <div class="about-step"><span>3</span><strong>Drag, sort &amp; review</strong><small>Move songs across accounts or into playlists, or review Library Advisor changes first.</small></div>
-  <div class="about-step"><span>4</span><strong>Play &amp; maintain</strong><small>Use Spotify Connect controls (Premium), clean duplicates, and run hourly genre syncs.</small></div>
+  <div class="about-step"><span>2</span><strong>Account 1 ↔ Account 2</strong><small>Connect both listeners with email &amp; subscription tier badges, plus Multi-Account Sync.</small></div>
+  <div class="about-step"><span>3</span><strong>Queue &amp; Undo</strong><small>Drag-and-drop runs in the background with live green sweep progress &amp; instant Undo.</small></div>
+  <div class="about-step"><span>4</span><strong>Play &amp; Clean</strong><small>Stream via Spotify Web Playback SDK (Premium) and remove exact duplicate songs.</small></div>
 </div>
 </section>
 
 <section class="about-pair">
 <div class="about-shot">
-  <div class="shot-cap">Screen 1 · Side-by-Side Library &amp; Center View</div>
-  <div class="mock-grid">
-    <div class="mock-pane">
-      <div class="mock-tag">ACCOUNT 1</div>
-      <div class="mock-item is-hl">♥ Liked Songs · 42</div>
-      <div class="mock-item">📁 Generes (Folder)</div>
-      <div class="mock-item">♪ Gym Mix · 18</div>
+  <div class="shot-cap">Screen 1 · Account 1 ↔ Account 2, Green Progress Sweep &amp; Violet State</div>
+  <div class="about-ui-grid">
+    <div class="canvas about-mini-canvas">
+      <div class="canvas-head">
+        <div class="acct-top"><span class="avatar fallback">A</span>
+          <div class="acct-id"><span class="role-tag">Account 1 <span class="tier-pill tier-premium">Premium</span></span><strong>user1@mail.com</strong></div>
+        </div>
+        <div class="head-actions"><span class="pill-btn sub change-acct-btn">⇄ Change</span><span class="pill-btn sub">↻ Sync</span></div>
+      </div>
+      <div class="pl-list about-mini-list">
+        <div class="pl-group"><div class="pl-row is-selected"><span class="heart-tile">{HEART_SVG}</span><div class="pl-meta"><strong>Liked Songs</strong><small>Playlist · 42 songs</small></div></div></div>
+        <div class="pl-group"><div class="pl-row"><span class="folder-tile">{folder_svg}</span><div class="pl-meta"><strong>Generes</strong><small>Folder · 3 playlists</small></div></div></div>
+        <div class="pl-group is-transferring">
+          <div class="pl-row"><span class="pl-thumb fallback">♪</span><div class="pl-meta"><strong>Gym Mix</strong><small>Playlist · 18 songs</small></div></div>
+          <div class="pl-xfer-overlay"><div class="pl-xfer-fill about-fill-68"></div><div class="pl-xfer-hud"><span class="pl-xfer-txt">Transferring 68%</span><span class="pill-btn sub bg-undo-btn">↶ Undo</span></div></div>
+        </div>
+      </div>
+      <div class="canvas-dropzone"><span class="dz-ico">＋</span><span>Drop playlist or songs here</span></div>
     </div>
-    <div class="mock-center">
-      <div class="mock-hero">Liked Songs · 42 songs</div>
-      <div class="mock-row">1 · Morni <span>2:51</span></div>
-      <div class="mock-row is-hl">2 · Tauba Tauba <span>3:27 →</span></div>
-      <div class="mock-row">3 · Shararat <span>3:44</span></div>
-    </div>
-    <div class="mock-pane">
-      <div class="mock-tag">ACCOUNT 2</div>
-      <div class="mock-item">♥ Liked Songs · 5</div>
-      <div class="mock-item">📁 Generes (Folder)</div>
-      <div class="mock-item is-drop">Drop target ✓</div>
+    <div class="canvas about-mini-canvas">
+      <div class="canvas-head">
+        <div class="acct-top"><span class="avatar fallback">B</span>
+          <div class="acct-id"><span class="role-tag">Account 2 <span class="tier-pill tier-free">Free</span></span><strong>user2@mail.com</strong></div>
+        </div>
+        <div class="head-actions"><span class="pill-btn sub change-acct-btn">⇄ Change</span></div>
+      </div>
+      <div class="pl-list about-mini-list">
+        <div class="pl-group"><div class="pl-row"><span class="heart-tile">{HEART_SVG}</span><div class="pl-meta"><strong>Liked Songs</strong><small>Playlist · 5 songs</small></div></div></div>
+        <div class="pl-group is-transferred"><div class="pl-row"><span class="pl-thumb fallback">♪</span><div class="pl-meta"><strong>Late Night</strong><small>Playlist · 12 songs</small></div></div></div>
+      </div>
+      <div class="canvas-dropzone is-over"><span class="dz-ico">＋</span><span>Drop target ready ✓</span></div>
     </div>
   </div>
 </div>
+
 <div class="about-shot">
-  <div class="shot-cap">Screen 2 · Own-Library Drag &amp; Drop Destination</div>
-  <div class="mock-stack">
-    <div class="mock-pill">Drag track: <b>Tauba Tauba</b> (from Liked Songs or Playlist A)</div>
-    <div class="mock-arrow">↓ Drop directly onto your own playlist</div>
-    <div class="mock-pane">
-      <div class="mock-tag">YOUR PLAYLISTS</div>
-      <div class="mock-item">♪ Late Night</div>
-      <div class="mock-item is-drop">♪ Gym Mix ← Moved &amp; deduplicated ✓</div>
+  <div class="shot-cap">Screen 2 · Center View, Queue Icon &amp; Playlist-Drop Folder Prompt</div>
+  <div class="about-ui-stack">
+    <div class="canvas center-stage about-mini-center">
+      <div class="center-hero about-mini-hero">
+        <div class="cs-cover about-mini-cover"><span class="heart-tile big-cover">{HEART_SVG}</span></div>
+        <div class="cs-head-info"><span class="role-tag">Account 1 · Liked Songs</span><h2>Liked Songs</h2><p class="note">user1@mail.com · 42 songs</p></div>
+      </div>
+      <table class="sp-table"><tbody>
+        <tr class="track-row"><td class="col-num">1</td><td class="col-title"><div class="tcell"><span class="tcover fallback">{NOTE_SVG}</span><div class="tmeta"><strong>Tauba Tauba</strong><small>Karan Aujla</small></div></div></td><td class="col-dur">3:27</td><td class="col-act"><div class="act-wrap"><span class="mini-play">▶</span><span class="mini-queue">{QUEUE_SVG}</span><span class="mini-move">→</span></div></td></tr>
+      </tbody></table>
     </div>
-    <p class="note">Change any song’s destination across accounts <b>or</b> directly between playlists inside your own Spotify library.</p>
+    <div class="folder-modal-card about-mini-modal">
+      <div class="fdm-head"><span class="audit-sev sev-genre">FOLDER</span><strong>Create folder for dropped playlist?</strong></div>
+      <div class="fdm-visual"><span><b>Gym Mix</b></span><span class="audit-arrow">→</span><span><b>Workout</b></span></div>
+      <div class="fdm-actions"><span class="button">Create Folder &amp; Copy</span><span class="pill-btn sub">Just Transfer / Merge</span></div>
+    </div>
   </div>
 </div>
 </section>
 
 <section class="about-pair">
 <div class="about-shot">
-  <div class="shot-cap">Screen 3 · Generes Folder &amp; Live Categorization</div>
-  <div class="mock-stack">
-    <div class="mock-item is-hl">📁 Generes</div>
-    <div class="mock-tree">
-      <div class="mock-item">♪ Bollywood · 14 songs</div>
-      <div class="mock-item">♪ Punjabi · 9 songs</div>
-      <div class="mock-item">♪ Phonk · 6 songs</div>
+  <div class="shot-cap">Screen 3 · Generes Folder &amp; Live Categorization Feed</div>
+  <div class="about-ui-stack">
+    <div class="pl-group folder-group is-open">
+      <div class="pl-row"><span class="chev">▾</span><span class="folder-tile">{folder_svg}</span><div class="pl-meta"><strong>Generes</strong><small>Folder · 3 genre playlists</small></div></div>
+      <div class="inline-songs"><div class="inline-inner folder-inner">
+        <div class="pl-group is-genre-item"><div class="pl-row"><span class="pl-thumb fallback">♪</span><div class="pl-meta"><strong>Bollywood</strong><small>Genre · 14 songs</small></div></div></div>
+        <div class="pl-group is-genre-item"><div class="pl-row"><span class="pl-thumb fallback">♪</span><div class="pl-meta"><strong>Punjabi</strong><small>Genre · 9 songs</small></div></div></div>
+      </div></div>
     </div>
-    <p class="note">Mixport asks your permission first if a Generes folder doesn’t exist yet, then creates missing genre playlists cleanly.</p>
+    <div class="feed-item"><span class="tcover fallback">♪</span><div class="tmeta"><strong>Morni</strong><small>Added to <b>Generes · Bollywood</b></small></div><span class="genre-pill">Bollywood</span></div>
   </div>
 </div>
+
 <div class="about-shot">
-  <div class="shot-cap">Screen 4 · AI Library Advisor, Multi-User Warnings &amp; Multi-Account Sync</div>
-  <div class="mock-stack">
-    <div class="mock-warn">⚠ Diff users (userA, userB) · Morni (duplicate) → [✕ Remove all duplicates]</div>
-    <div class="mock-card">
-      <div class="mock-tag">LIBRARY ADVISOR</div>
-      <div class="mock-row">[✓] Grant permission to organize 12 songs into Generes</div>
-      <div class="mock-row">[✓] Remove 3 duplicate tracks in Gym Mix</div>
-      <div class="mock-pill">Apply checked · or · Do all together</div>
+  <div class="shot-cap">Screen 4 · Canvas Duplicate Warnings, Visual Advisor &amp; Web Player</div>
+  <div class="about-ui-stack">
+    <div class="pl-group has-problem"><div class="pl-row"><span class="pl-thumb fallback">♪</span><div class="pl-meta"><strong>Shared Mix</strong><small>Playlist · 24 songs</small><div class="pl-prob-row"><span class="pl-prob-pill is-dup">⚠ 2 dup</span><span class="pl-prob-pill is-diff">⚠ Diff users</span></div></div></div></div>
+    <div class="audit-card audit-visual sev-issue">
+      <input class="audit-chk" type="checkbox" checked disabled aria-label="Example">
+      <div class="audit-thumbs"><span class="audit-thumb fallback">♪</span><span class="audit-thumb fallback">♪</span></div>
+      <div class="audit-flow"><div class="audit-top"><span class="audit-sev">DUPLICATE</span><span class="audit-prob">⚠ Diff users</span></div><div class="audit-route"><span class="audit-src">Shared Mix</span><span class="audit-arrow">→</span><span class="audit-dst">Keep 1 copy (-2)</span></div></div>
     </div>
-    <p class="note">Also consolidate 2+ source accounts into one destination account and monitor live API/tier health on the Admin page.</p>
+    <div class="player-bar about-mini-player">
+      <div class="pb-left"><div class="pb-cover"><span class="tcover fallback">{NOTE_SVG}</span></div><div class="pb-track"><strong>Morni</strong><small>Badshah</small></div></div>
+      <div class="pb-center"><div class="pb-controls"><span class="pb-btn pb-sm">⏮</span><span class="pb-btn pb-main">⏸</span><span class="pb-btn pb-sm">⏭</span></div></div>
+      <div class="pb-right"><span class="pb-btn pb-sdk-btn is-on">🎧 Browser Ready</span></div>
+    </div>
   </div>
 </div>
 </section>
@@ -956,7 +984,7 @@ def dashboard_about(nav=None):
 <section>
 <h2>Spotify Personal API Transparency</h2>
 <ul>
-  <li><strong>Included &amp; Verified:</strong> OAuth PKCE login, Liked Songs &amp; Owned Playlists transfer/merge, Catalog Search (up to 10 results), Top Tracks/Artists, Recently Played, Offline CSV Export, Multi-Account consolidation, and Spotify Connect playback controls on eligible Premium accounts.</li>
+  <li><strong>Included &amp; Verified:</strong> OAuth PKCE login, Account 1 ↔ Account 2 transfer &amp; reverse transfer, Catalog Search (up to 10 results), Top Tracks/Artists, Recently Played, Multi-Account consolidation, Spotify Web Playback SDK (Premium), and Connect playback controls.</li>
   <li><strong>Personal Tier Guardrails:</strong> Spotify restricts third-party AI model training, deprecated Recommendations/Audio Features endpoints, and desktop client folder creation APIs—so Mixport runs genre classification locally and groups genre playlists in a <code>Generes</code> folder view cleanly.</li>
 </ul>
 <p><a class="button" href="/">Open Dashboard</a></p>
