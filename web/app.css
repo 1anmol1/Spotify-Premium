@@ -195,11 +195,17 @@ button:disabled { opacity: .55; cursor: wait; transform: none; }
   display: inline-flex; align-items: center; justify-content: center;
 }
 .chev:hover { background: var(--green); color: #000; transform: none; }
-.heart-tile, .pl-thumb { width: 42px; height: 42px; border-radius: 6px; flex-shrink: 0; object-fit: cover; }
+.heart-tile, .pl-thumb, .folder-tile { width: 42px; height: 42px; border-radius: 6px; flex-shrink: 0; object-fit: cover; }
 .heart-tile {
   display: inline-flex; align-items: center; justify-content: center;
   background: linear-gradient(135deg, #450af5, #8e8ee5 70%, #c4efd9); color: #fff; font-size: 17px;
 }
+.folder-tile {
+  display: inline-flex; align-items: center; justify-content: center;
+  background: linear-gradient(135deg, #1db95444, #1e2e23); border: 1px solid #1db95466; font-size: 19px;
+}
+.folder-group { border-color: #274a34; }
+.folder-inner { padding: 6px; display: flex; flex-direction: column; gap: 5px; background: #131814; }
 .pl-thumb.fallback, .tcover.fallback {
   display: flex; align-items: center; justify-content: center;
   background: linear-gradient(135deg, #274a34, #1e1e1e);

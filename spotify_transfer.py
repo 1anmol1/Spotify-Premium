@@ -532,7 +532,7 @@ def classify_from_public_playlists(api, song_name, artist_names):
         owner_id = (pl.get("owner") or {}).get("id", "")
         name = (pl.get("name") or "").strip()
         desc = (pl.get("description") or "").strip()
-        if owner_id == "spotify" or name.startswith("Liked ·"):
+        if owner_id == "spotify" or name.startswith(("Liked ·", "Generes ·")):
             continue
         nlow, dlow = name.casefold(), desc.casefold()
         for genre, words in GENRE_KEYWORDS.items():
@@ -658,6 +658,7 @@ def sync_genres(api, profile, state, commit, progress=None, live=None):
     rules = parse_rules(state.get("rules", ""))
     smart = bool(state.get("smart", False))
     include_playlists = bool(state.get("include_playlists", False))
+    label_prefix = "Generes · " if state.get("allow_generes") else "Liked · "
     cache = state.setdefault("genre_cache", {})
     lookups = 0
     tracks = {}
@@ -697,7 +698,7 @@ def sync_genres(api, profile, state, commit, progress=None, live=None):
             chosen = sorted(labels or {"Unclassified"})[0]
             live({
                 "song": card["name"], "artist": card["artist"], "cover": card["cover"],
-                "genre": chosen, "playlist": "Liked · " + chosen, "source": source_label,
+                "genre": chosen, "playlist": label_prefix + chosen, "source": source_label,
             })
         return uri
 
@@ -732,7 +733,7 @@ def sync_genres(api, profile, state, commit, progress=None, live=None):
     summary = []
     for label, items in groups.items():
         for i, chunk in enumerate(batches(items, 10000), 1):
-            title = "Liked · " + (label or "Unclassified")
+            title = label_prefix + (label or "Unclassified")
             if i > 1:
                 title += f" ({i})"
             key = hashlib.sha256(json.dumps([label, i]).encode()).hexdigest()
@@ -794,6 +795,8 @@ def sync_genres(api, profile, state, commit, progress=None, live=None):
             commit()
         elif existing.get("description") != marker or existing.get("public") is not False:
             raise StopSync("Check the privacy and description of your managed playlists.")
+        elif name and existing.get("name") != name[:100]:
+            api.call("PUT", f"/playlists/{pid}", {"name": name[:100]})
         digest = hashlib.sha256(json.dumps(sorted(desired)).encode()).hexdigest()
         revision = existing.get("snapshot_id")
         if revision and record.get("snapshot") == revision and record.get("digest") == digest:
@@ -814,6 +817,17 @@ def sync_genres(api, profile, state, commit, progress=None, live=None):
         if Counter(actual) != Counter(desired):
             raise StopSync(f"Genre membership changed during verification: {name or pid}. Will retry.")
         record.update(snapshot=last.get("snapshot_id"), digest=digest)
+        pl_preview = next((x for x in state["preview"]["playlists"] if x.get("id") == pid), None)
+        if pl_preview is None:
+            state["preview"]["playlists"].append({
+                "id": pid, "uri": "spotify:playlist:" + pid, "name": name[:60],
+                "cover": cover_url(existing), "owned": True,
+                "owner_name": (profile.get("display_name") or profile["id"])[:40],
+                "count": len(desired), "tracks": [],
+            })
+        else:
+            pl_preview["name"] = name[:60]
+            pl_preview["count"] = len(desired)
         commit()
     return len(tracks), len(expected)
 

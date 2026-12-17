@@ -168,9 +168,11 @@ def render_canvas(side, acct, preview, csrf, rev, has_other):
                    f'<div class="inline-songs"><div class="inline-inner">{render_table(liked, "__liked__", side, has_other)}</div></div></div>')
 
     pl_groups = []
+    genre_pl_groups = []
     for p in playlists:
         pid = esc(p.get("id", ""))
-        pname = esc(p.get("name", "Playlist"))
+        raw_name = p.get("name", "Playlist")
+        pname = esc(raw_name)
         powner = esc(p.get("owner_name") or ("You" if p.get("owned") else "Spotify"))
         pcount = p.get("count")
         cnt_str = f" · {pcount} songs" if pcount is not None else ""
@@ -178,7 +180,7 @@ def render_canvas(side, acct, preview, csrf, rev, has_other):
                     f'data-move-side="{side}" data-tip="Transfer entire playlist to opposite account">{arrow}</button>' if has_other else "")
         drop_attr = f' data-drop-side="{side}" data-drop-target="{pid}"' if p.get("owned") else ""
         tracks_html = render_table(p.get("tracks") or [], pid, side, has_other, owned_pl=bool(p.get("owned")))
-        pl_groups.append(
+        item_html = (
             f'<div class="pl-group" data-group="{pid}" data-side="{side}">'
             f'<div class="pl-row drop-slot" draggable="true" data-kind="playlist" data-id="{pid}" data-side="{side}" '
             f'data-toggle="{pid}"{drop_attr} data-search="{esc(pname.lower())}">'
@@ -188,9 +190,24 @@ def render_canvas(side, acct, preview, csrf, rev, has_other):
             f'{move_btn}</div>'
             f'<div class="inline-songs"><div class="inline-inner">{tracks_html}</div></div></div>'
         )
+        if raw_name.startswith(("Generes · ", "Liked · ")):
+            genre_pl_groups.append(item_html)
+        else:
+            pl_groups.append(item_html)
+
+    folder_html = ""
+    if genre_pl_groups:
+        folder_html = (
+            f'<div class="pl-group folder-group" data-group="__generes__" data-side="{side}">'
+            f'<div class="pl-row" data-toggle="__generes__" data-side="{side}" data-search="generes folder">'
+            f'<button type="button" class="chev" data-tip="Expand or minimize Generes folder" aria-expanded="false">▸</button>'
+            f'<span class="folder-tile" aria-hidden="true">📁</span>'
+            f'<div class="pl-meta"><strong>Generes</strong><small>Folder · {len(genre_pl_groups)} genre playlists</small></div></div>'
+            f'<div class="inline-songs"><div class="inline-inner folder-inner">{"".join(genre_pl_groups)}</div></div></div>'
+        )
 
     return (f'<div class="canvas drop-canvas" data-canvas="{side}" data-drop-side="{side}" data-drop-target="__liked__">'
-            f'{head}{create_box}{lib_head}<div class="pl-list">{liked_group}{"".join(pl_groups)}</div></div>')
+            f'{head}{create_box}{lib_head}<div class="pl-list">{liked_group}{folder_html}{"".join(pl_groups)}</div></div>')
 
 
 def hero_html(hub, refresh_path="/"):
@@ -305,24 +322,26 @@ def dashboard_genres(hub, nav):
              f'<div class="canvas"><h3>Live Genre Playlists &amp; Feed</h3><div id="live-feed" class="live-list">{feed_html}</div></div>'
              '</div></section>')
 
-    def cat_card(title, acct, auto, smart, inc_pl, en_act, pause_act, sync_act):
+    def cat_card(title, acct, auto, smart, allow_g, inc_pl, en_act, pause_act, sync_act):
         if not acct:
             return f'<div class="canvas acct-empty"><h3>{title}</h3><p class="note">Not connected yet. Connect on <a href="/">Library &amp; Transfer</a>.</p></div>'
+        chk_g = "checked" if allow_g else ""
         chk_s = "checked" if smart else ""
         chk_p = "checked" if inc_pl else ""
         return (f'<details class="canvas acc-panel" open><summary><span class="sum-arrow">▾</span> {title} · {esc(acct[0])}</summary>'
-                f'<p class="note">Status: <b>{"Auto-categorizing hourly" if auto else "Manual"}</b>.</p>'
-                + f(en_act, "Start & enable auto-categorize",
+                f'<p class="note">Status: <b>{"Auto-categorizing hourly" if auto else "Manual"}</b>. Spotify Web API cannot create native desktop sidebar folders, so Mixport groups playlists in a <b>📁 Generes</b> folder inside Mixport and names them <code>Generes · &lt;Genre&gt;</code> on Spotify.</p>'
+                + f(en_act, "Allow & start auto-categorize",
+                    f'<label class="chk"><input type="checkbox" name="allow_generes" value="1" {chk_g} required> Allow creating the <b>"Generes"</b> folder group (<code>Generes · …</code>) before categorizing</label>'
                     f'<label class="chk"><input type="checkbox" name="smart" value="1" {chk_s}> Smart single-word genre matcher (includes public playlists)</label>'
                     f'<label class="chk"><input type="checkbox" name="include_playlists" value="1" {chk_p}> Also categorize songs inside my existing playlists</label>',
-                    attrs='data-tip="Categorizes songs automatically without manual typing"')
+                    attrs='data-tip="Requires your permission to create the Generes group before categorizing"')
                 + f(sync_act, "Categorize & sync now", kind="sub")
                 + (f(pause_act, "Pause auto-categorize", kind="sub") if auto else "")
                 + '</details>')
 
     html += '<section><h2>Account Categorization Controls</h2><div class="dual-genres">'
-    html += cat_card("Old / Current Account", v["active"], v["auto"], v.get("smart", True), v.get("include_playlists", False), "enable", "pause", "sync")
-    html += cat_card("New / Destination Account", v["next"], v.get("next_auto", False), v.get("next_smart", True), v.get("next_include_playlists", False), "enable_target", "pause_target", "sync_target")
+    html += cat_card("Old / Current Account", v["active"], v["auto"], v.get("smart", True), v.get("allow_generes", False), v.get("include_playlists", False), "enable", "pause", "sync")
+    html += cat_card("New / Destination Account", v["next"], v.get("next_auto", False), v.get("next_smart", True), v.get("next_allow_generes", False), v.get("next_include_playlists", False), "enable_target", "pause_target", "sync_target")
     html += '</div></section>'
     return page("Auto-Categorize", html, nav=nav, active_path="/genres")
 
@@ -664,6 +683,7 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
         elif path in ("/enable", "/enable_target"):
             payload = {
                 "rules": data.get("rules", ""),
+                "allow_generes": data.get("allow_generes") == "1",
                 "smart": data.get("smart") == "1",
                 "include_playlists": data.get("include_playlists") == "1",
             }

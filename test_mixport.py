@@ -289,11 +289,13 @@ class Tests(unittest.TestCase):
         self.assertIn(track("z"), self.old.items)
         self.assertFalse(any(t["uri"] == track("z") for t in self.h.data["next"]["preview"]["liked"]))
 
-        # Smart auto-categorization works on Destination (New) account too
+        # Smart auto-categorization works on Destination (New) account too (requires allow_generes)
         self.new.items.add(track("k"))
-        self.h.perform("enable_target", {"rules": "Indie = Example Band", "smart": True})
+        with self.assertRaises(s.StopSync):
+            self.h.perform("enable_target", {"rules": "Indie = Example Band", "smart": True, "allow_generes": False})
+        self.h.perform("enable_target", {"rules": "Indie = Example Band", "smart": True, "allow_generes": True})
         self.assertTrue(self.h.data["next"]["auto"])
-        self.assertTrue(any(p["name"] == "Liked · Indie" for p in self.new.playlists.values()))
+        self.assertTrue(any(p["name"] == "Generes · Indie" for p in self.new.playlists.values()))
 
         # Duplicate playlist creation prevented
         self.h.perform("create_playlist", {"side": "next", "name": "My Mix"})
@@ -403,13 +405,17 @@ class Tests(unittest.TestCase):
                 self.assertIn("boss@example.com", ok_boss.text)
 
     def test_live_genres_include_playlists_and_discover(self):
-        # Enable categorization including songs inside owned playlists + live feed
+        # Permission gate: categorizing without allow_generes must stop
         self.old.playlists["mylist"]["songs"] = [track("c")]
-        self.h.perform("enable", {"smart": True, "include_playlists": True})
+        with self.assertRaises(s.StopSync):
+            self.h.perform("enable", {"smart": True, "include_playlists": True, "allow_generes": False})
+
+        # Enable categorization with allow_generes including songs inside owned playlists + live feed
+        self.h.perform("enable", {"smart": True, "include_playlists": True, "allow_generes": True})
         self.assertTrue(self.h.live_feed)
         self.assertTrue(any(g["genre"] == "Phonk" for g in self.h.data["genre_summary"]))
-        # Playlist track("c") should also be included in categorized tracks
-        phonk_pl = next(p for p in self.old.playlists.values() if p["name"] == "Liked · Phonk")
+        # Playlist track("c") should also be included in categorized Generes · Phonk playlist
+        phonk_pl = next(p for p in self.old.playlists.values() if p["name"] == "Generes · Phonk")
         self.assertIn(track("c"), phonk_pl["songs"])
 
         # Recommend similar tracks for New account (filters out track("a") already on New) & add one
@@ -434,6 +440,7 @@ class Tests(unittest.TestCase):
         with TestClient(website, base_url=base, headers={"Origin": base}) as c:
             home = c.post("/login", data={"password": self.passwd})
             self.assertIn("inline-songs", home.text)
+            self.assertIn("folder-group", home.text)
             self.assertIn("data-tip=", home.text)
             genres = c.get("/genres")
             self.assertEqual(genres.status_code, 200)

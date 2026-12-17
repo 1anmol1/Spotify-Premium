@@ -13,7 +13,7 @@ def stamp(epoch=None):
 
 def blank(client):
     return {"client": client, "active": None, "next": None, "auto": False, "smart": True,
-            "include_playlists": False, "rules": "", "genre_summary": [], "recommendations": [], "insights": {},
+            "allow_generes": False, "include_playlists": False, "rules": "", "genre_summary": [], "recommendations": [], "insights": {},
             "prefix": "Mixport likes " + secrets.token_hex(12) + " / ", "genres": {},
             "snapshot": None, "copies": {}, "merge": {}, "preview": {}, "users": {}, "admin_auth": {}, "last": ""}
 
@@ -76,6 +76,7 @@ class Hub:
         d = self.data
         view = {k:d[k] for k in ("client", "rules", "auto", "last")}
         view["smart"] = d.get("smart", True)
+        view["allow_generes"] = bool(d.get("allow_generes", False))
         view["include_playlists"] = bool(d.get("include_playlists", False))
         view["genre_summary"] = d.get("genre_summary") or []
         view["recommendations"] = d.get("recommendations") or []
@@ -86,6 +87,7 @@ class Hub:
         view["next_preview"] = dest.get("preview") or {}
         view["next_auto"] = bool(dest.get("auto", False))
         view["next_smart"] = bool(dest.get("smart", True))
+        view["next_allow_generes"] = bool(dest.get("allow_generes", False))
         view["next_include_playlists"] = bool(dest.get("include_playlists", False))
         view["next_genre_summary"] = dest.get("genre_summary") or []
         view["next_rules"] = dest.get("rules", "")
@@ -462,11 +464,20 @@ class Hub:
             dest.setdefault("genres", {})
             dest.setdefault("creating", {})
             if job == "enable_target":
-                rules_text = arg.get("rules", dest.get("rules", "")) if isinstance(arg, dict) else (arg or "")
-                sp.parse_rules(rules_text)
-                dest["rules"] = rules_text
-                dest["smart"] = bool(arg.get("smart", True)) if isinstance(arg, dict) else True
-                dest["include_playlists"] = bool(arg.get("include_playlists", False)) if isinstance(arg, dict) else False
+                if isinstance(arg, dict):
+                    if not arg.get("allow_generes"):
+                        raise sp.StopSync('Allow creating the "Generes" folder group before categorizing songs.')
+                    dest["allow_generes"] = True
+                    rules_text = arg.get("rules", dest.get("rules", ""))
+                    sp.parse_rules(rules_text)
+                    dest["rules"] = rules_text
+                    dest["smart"] = bool(arg.get("smart", True))
+                    dest["include_playlists"] = bool(arg.get("include_playlists", False))
+                else:
+                    sp.parse_rules(arg or "")
+                    dest["rules"] = arg or ""
+                    dest["smart"] = True
+                    dest["include_playlists"] = False
                 dest["auto"] = True
             if dest.get("auto"):
                 count, lists = sp.sync_genres(t_api, t_profile, dest, self.save, progress=self.step, live=self.push_live)
@@ -480,11 +491,20 @@ class Hub:
         api, profile = self.open(active)
         if job in ("sync", "enable"):
             if job == "enable":
-                rules_text = arg.get("rules", d.get("rules", "")) if isinstance(arg, dict) else (arg or "")
-                sp.parse_rules(rules_text)
-                d["rules"] = rules_text
-                d["smart"] = bool(arg.get("smart", True)) if isinstance(arg, dict) else d.get("smart", True)
-                d["include_playlists"] = bool(arg.get("include_playlists", False)) if isinstance(arg, dict) else False
+                if isinstance(arg, dict):
+                    if not arg.get("allow_generes"):
+                        raise sp.StopSync('Allow creating the "Generes" folder group before categorizing songs.')
+                    d["allow_generes"] = True
+                    rules_text = arg.get("rules", d.get("rules", ""))
+                    sp.parse_rules(rules_text)
+                    d["rules"] = rules_text
+                    d["smart"] = bool(arg.get("smart", True))
+                    d["include_playlists"] = bool(arg.get("include_playlists", False))
+                else:
+                    sp.parse_rules(arg or "")
+                    d["rules"] = arg or ""
+                    d["smart"] = d.get("smart", True)
+                    d["include_playlists"] = False
                 d["auto"] = True
             if d["auto"]:
                 count, lists = sp.sync_genres(api, profile, d, self.save, progress=self.step, live=self.push_live)
@@ -530,6 +550,8 @@ class Hub:
                      rules=dest.get("rules") or before["rules"],
                      auto=bool(dest.get("auto") or before["auto"]),
                      smart=dest.get("smart", before.get("smart", True)),
+                     allow_generes=bool(dest.get("allow_generes") or before.get("allow_generes", False)),
+                     include_playlists=bool(dest.get("include_playlists") or before.get("include_playlists", False)),
                      preview=dest.get("preview", {}),
                      users=before.get("users", {}),
                      admin_auth=before.get("admin_auth", {}),

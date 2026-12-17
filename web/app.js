@@ -130,6 +130,15 @@ document.querySelectorAll(".canvas-search").forEach(input => {
         const chev = group.querySelector(".chev");
         if (chev) chev.textContent = "▾";
       }
+      if (q && !group.hidden) {
+        const parentFolder = group.parentElement && group.parentElement.closest(".folder-group");
+        if (parentFolder) {
+          parentFolder.hidden = false;
+          parentFolder.classList.add("is-open");
+          const fc = parentFolder.querySelector(":scope > .pl-row .chev");
+          if (fc) fc.textContent = "▾";
+        }
+      }
     });
   });
 });
