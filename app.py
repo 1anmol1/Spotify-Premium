@@ -318,7 +318,7 @@ def render_canvas(side, acct, preview, csrf, rev, has_other, allow_g=False, tran
             if genre_pl_groups
             else '<div class="folder-empty">No genre playlists yet — add one below or run Auto-Categorize.</div>'
         )
-        folder_open = bool(genre_pl_groups)
+        folder_open = False
         folder_html = (
             f'<div class="pl-group folder-group{" is-open" if folder_open else ""}" data-group="__generes__" data-side="{side}">'
             f'<div class="pl-row" data-toggle="__generes__" data-side="{side}" data-search="generes folder" data-tip="Generes folder · {len(genre_pl_groups)} playlists">'
