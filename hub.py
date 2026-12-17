@@ -1,5 +1,5 @@
 """One serialized worker. The current Spotify account is the source of truth."""
-import base64, hashlib, json, secrets, time
+import base64, hashlib, json, os, re, secrets, time
 from datetime import datetime, timezone
 from queue import Queue, Empty
 from threading import Lock
@@ -14,7 +14,13 @@ def stamp(epoch=None):
 def blank(client):
     return {"client": client, "active": None, "next": None, "auto": False, "smart": True, "rules": "",
             "prefix": "Mixport likes " + secrets.token_hex(12) + " / ", "genres": {},
-            "snapshot": None, "copies": {}, "merge": {}, "preview": {}, "last": ""}
+            "snapshot": None, "copies": {}, "merge": {}, "preview": {}, "users": {}, "last": ""}
+
+
+def hash_password(password, salt_hex=None):
+    salt = salt_hex or os.urandom(16).hex()
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt), 200_000).hex()
+    return salt, digest
 
 
 def _remove_from_preview(preview, kind, item_id):
@@ -72,6 +78,7 @@ class Hub:
         view["next_auto"] = bool(dest.get("auto", False))
         view["next_smart"] = bool(dest.get("smart", True))
         view["next_rules"] = dest.get("rules", "")
+        view["users"] = sorted((d.get("users") or {}).keys())
         for key in ("active", "next"):
             a = d[key]
             view[key] = (a["label"], a["client"][-6:], a.get("avatar", "")) if a else None
@@ -137,11 +144,17 @@ class Hub:
                 self.step(5, "Starting…")
                 self.perform(job, arg)
             except (sp.SignInNeeded, sp.StopSync, sp.ApiError) as error:
-                self.data["auto"] = False
-                self.status = str(error) + " Automatic checks are off."
+                if job in ("sync", "enable", "transfer", "recover"):
+                    self.data["auto"] = False
+                    self.status = str(error) + " Automatic checks are off."
+                else:
+                    self.status = str(error)
             except Exception:
-                self.data["auto"] = False
-                self.status = "Check incomplete. Check connection, disk and API settings. Automatic checks are off."
+                if job in ("sync", "enable", "transfer", "recover"):
+                    self.data["auto"] = False
+                    self.status = "Check incomplete. Check connection, disk and API settings. Automatic checks are off."
+                else:
+                    self.status = "Action could not be completed. Check settings and try again."
             finally:
                 try:
                     if job != "erase":
@@ -153,6 +166,14 @@ class Hub:
                 with self.lock:
                     self.busy = not self.jobs.empty()
                 arg = None
+
+    def verify_user(self, email, password):
+        norm = (email or "").strip().casefold()
+        record = (self.data.get("users") or {}).get(norm)
+        if not record or not password:
+            return ""
+        _, digest = hash_password(password, record["salt"])
+        return norm if secrets.compare_digest(digest, record["hash"]) else ""
 
     def open(self, account):
         def rotate(token):
@@ -178,6 +199,29 @@ class Hub:
             self.publish()
             self.status = "Local connections and library data erased."
             sp.GATE.cancelled = False
+            return
+        if job == "add_user":
+            email = ((arg or {}).get("email") or "").strip().casefold()
+            pw = (arg or {}).get("password") or ""
+            if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) or email == "admin":
+                raise sp.StopSync("Enter a valid user email address.")
+            if len(pw) < 8:
+                raise sp.StopSync("User password must be at least 8 characters.")
+            users = d.setdefault("users", {})
+            if email not in users and len(users) >= 25:
+                raise sp.StopSync("Maximum 25 user accounts supported.")
+            salt, digest = hash_password(pw)
+            users[email] = {"salt": salt, "hash": digest, "created": stamp()}
+            self.status = f"User account saved for {email}."
+            return
+        if job == "remove_user":
+            email = ((arg or {}).get("email") or "").strip().casefold()
+            users = d.setdefault("users", {})
+            if email in users:
+                del users[email]
+                self.status = f"Removed user access for {email}."
+            else:
+                self.status = "User account not found."
             return
         if job == "connect":
             if not active or (arg["id"], arg["client"]) == (active["id"], active["client"]):
@@ -381,6 +425,7 @@ class Hub:
                      auto=bool(dest.get("auto") or before["auto"]),
                      smart=dest.get("smart", before.get("smart", True)),
                      preview=dest.get("preview", {}),
+                     users=before.get("users", {}),
                      last=stamp())
         if dest.get("genres"):
             for key in ("prefix", "genres", "creating"):

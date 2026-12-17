@@ -28,7 +28,16 @@ HEADERS = {"Cache-Control":"no-store", "Referrer-Policy":"same-origin", "X-Conte
 COOKIE = "__Host-mixport"
 
 
-def page(title, body, code=200):
+def page(title, body, code=200, nav=None, active_path="/"):
+    nav_html = ""
+    if nav:
+        role_badge = '<span class="role-pill is-admin">Admin</span>' if nav["role"] == "admin" else f'<span class="role-pill">{esc(nav["email"])}</span>'
+        logout_btn = f'<form class="inline-form" action="/logout" method="post"><input type="hidden" name="nonce" value="{nav["csrf"]}"><button class="pill-btn sub">Sign out</button></form>'
+        tabs = "".join(
+            f'<a href="{p}" class="nav-tab{" is-active" if active_path == p else ""}">{label}</a>'
+            for p, label in (("/", "Library & Transfer"), ("/genres", "Auto-Categorize"), ("/settings", "Settings & Admin"), ("/privacy", "Privacy"))
+        )
+        nav_html = f'<nav class="top-nav" aria-label="Dashboard sections">{tabs}<div class="nav-user">{role_badge}{logout_btn}</div></nav>'
     return HTMLResponse(f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#102f32"><meta name="apple-mobile-web-app-capable" content="yes">
@@ -36,7 +45,7 @@ def page(title, body, code=200):
 <link rel="icon" href="/icon-192.png"><link rel="stylesheet" href="/app.css">
 <script defer src="/app.js"></script><title>{esc(title)} · Mixport</title></head>
 <body><main><header><a href="/" class="brand"><img src="/icon-192.png" width="40" height="40" alt="">Mixport</a>
-<button id="install" hidden>Install app</button></header><div id="network" hidden>Offline · reconnect before making changes</div>
+<button id="install" hidden>Install app</button></header>{nav_html}<div id="network" hidden>Offline · reconnect before making changes</div>
 <h1>{esc(title)}</h1>{body}
 <footer><a href="/privacy">Data &amp; privacy</a> · <a href="https://www.spotify.com/account/apps/">Spotify access</a>
 <details><summary>Install on your phone</summary>Android · Chrome menu → Add to Home screen → Install.
@@ -106,7 +115,7 @@ def render_rows(tracks, list_id, side, has_other, hidden=False, owned_pl=False):
     return f'<tbody class="track-group" data-list-id="{esc(list_id)}"{hid}>' + "".join(rows) + "</tbody>"
 
 
-def render_canvas(side, acct, preview, csrf, rev, auto, smart, rules, has_other):
+def render_canvas(side, acct, preview, csrf, rev, has_other):
     role = "Current" if side == "active" else "Destination"
     badge = "Old account" if side == "active" else "New account"
     arrow = "→" if side == "active" else "←"
@@ -125,8 +134,6 @@ def render_canvas(side, acct, preview, csrf, rev, auto, smart, rules, has_other)
     liked = preview.get("liked") or preview.get("tracks") or []
     likes_total = preview.get("likes_total") if preview.get("likes_total") is not None else len(liked)
     sync_act = "sync" if side == "active" else "sync_target"
-    en_act = "enable" if side == "active" else "enable_target"
-    pause_act = "pause" if side == "active" else "pause_target"
 
     head = (f'<div class="canvas-head"><div class="acct-top">{avatar_html(acct[2] if len(acct)>2 else "", acct[0])}'
             f'<div><span class="role-tag">{badge}</span><strong>{esc(role)} · {esc(acct[0])}</strong>'
@@ -173,52 +180,47 @@ def render_canvas(side, acct, preview, csrf, rev, auto, smart, rules, has_other)
              f'<th class="col-date">Date added</th><th class="col-dur">⏱</th><th class="col-act"></th></tr></thead>'
              + "".join(tbodies) + '</table></div>')
 
-    chk = "checked" if smart else ""
-    cat_open = " open" if auto else ""
-    cat_box = (f'<details class="cat-box"{cat_open}><summary>Auto-categorize likes into single-word genres '
-               f'{"(On)" if auto else "(Off)"}</summary>'
-               f'<p class="note">Checks your custom rules, built-in genre catalog, and public Spotify user playlists to pick a clean single-word genre per song—works on both accounts.</p>'
-               + f(en_act, "Save & enable auto-categorize",
-                   f'<label class="chk"><input type="checkbox" name="smart" value="1" {chk}> Use built-in smart genre matcher</label>'
-                   f'<label>Custom rules (one Genre = Artist per line)<textarea class="rules-box" data-side="{side}" name="rules" rows="3" maxlength="5000" '
-                   f'placeholder="Bollywood = Arijit Singh&#10;Pop = Taylor Swift">{esc(rules)}</textarea></label>')
-               + (f(pause_act, "Pause auto-categorize", kind="sub") if auto else "")
-               + '</details>')
-
     return (f'<div class="canvas drop-canvas" data-canvas="{side}" data-drop-side="{side}" data-drop-target="__liked__">'
             f'{head}{create_box}{lib_head}<div class="pl-list">{liked_row}{"".join(pl_rows)}</div>'
-            f'{table}{cat_box}</div>')
+            f'{table}</div>')
 
 
-def dashboard(hub, csrf):
+def hero_html(hub, refresh_path="/"):
     v = hub.view
-    def f(action, label, extra="", kind="", attrs=""):
-        return form(csrf, action, label, '<input type="hidden" name="revision" value="' + v["rev"] + '">' + extra, kind, attrs)
-
-    active, dest = v["active"], v["next"]
+    active = v["active"]
     prog = hub.progress or {"pct": 0, "phase": "Idle"}
     pct = prog["pct"] if hub.busy else (100 if active and v["last"] else 0)
     state = "Syncing" if hub.busy else ("Auto-categorize on" if (v["auto"] or v.get("next_auto")) else ("Connected" if active else "Start here"))
     hero_cls = "hero is-busy" if hub.busy else "hero"
     eq = '<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>' if (hub.busy or v["auto"] or v.get("next_auto")) else ""
     html = (f'<section class="{hero_cls}"><div class="hero-row"><strong>{eq}{state}</strong>'
-            f'<a class="refresh" href="/">Refresh ↻</a></div>'
+            f'<a class="refresh" href="{esc(refresh_path)}">Refresh ↻</a></div>'
             f'<p role="status">{esc(hub.status)}</p>'
             f'<div class="progress-wrap"><div class="progress-track"><div class="progress-fill" style="width:{pct}%"></div></div>'
             f'<div class="progress-meta"><small id="phase">{esc(prog["phase"] if hub.busy else (v["last"] or "Ready"))}</small>'
             f'<small id="pct">{pct}%</small></div></div></section>')
     if hub.busy:
         html += '<span id="busy" hidden></span>'
+    return html
 
+
+def dashboard_library(hub, nav):
+    v = hub.view
+    csrf = nav["csrf"]
+    def f(action, label, extra="", kind="", attrs=""):
+        return form(csrf, action, label, '<input type="hidden" name="revision" value="' + v["rev"] + '">' + extra, kind, attrs)
+
+    active, dest = v["active"], v["next"]
     has_both = bool(active and dest)
     bridge_cls = "bridge is-flowing" if (has_both and hub.busy) else ("bridge is-ready" if has_both else "bridge")
+    html = hero_html(hub, "/")
     html += '<section class="stage"><div class="stage-head"><h2>Your Library · Old ↔ New</h2>'
     if has_both:
         html += '<small>Drag any song or playlist between canvases (both directions), or tap → / ←. Duplicates are skipped.</small>'
     html += '</div><div class="dual-canvas">'
-    html += render_canvas("active", active, v.get("preview") or {}, csrf, v["rev"], v["auto"], v.get("smart", True), v["rules"], has_both)
+    html += render_canvas("active", active, v.get("preview") or {}, csrf, v["rev"], has_both)
     html += f'<div class="{bridge_cls}" aria-hidden="true"><span></span><span></span><span></span></div>'
-    html += render_canvas("next", dest, v.get("next_preview") or {}, csrf, v["rev"], v.get("next_auto", False), v.get("next_smart", True), v.get("next_rules", ""), has_both)
+    html += render_canvas("next", dest, v.get("next_preview") or {}, csrf, v["rev"], has_both)
     html += '</div>'
 
     if has_both:
@@ -230,9 +232,9 @@ def dashboard(hub, csrf):
                  '<input type="hidden" name="id" value="">'
                  '<input type="hidden" name="target" value=""></form>')
         html += '<div class="transfer-bar">' + f("transfer", "Transfer entire library (Old → New)", attrs='id="transfer-form"')
-        if v["backup"]:
+        if v["backup"] and nav["role"] == "admin":
             html += f("recover", f"Use temporary snapshot (expires {v['backup']})", kind="sub")
-        if v.get("incomplete"):
+        if v.get("incomplete") and nav["role"] == "admin":
             html += f("accept", "Finish without skipped items", '<label>Type ACCEPT to confirm<input name="decision" required pattern="ACCEPT"></label>', "danger")
         html += f("cancel", "Cancel destination", kind="sub") + '</div>'
     elif active:
@@ -248,17 +250,90 @@ def dashboard(hub, csrf):
                  '<input type="hidden" name="side" value="active">'
                  '<input type="hidden" name="pid" value="">'
                  '<input type="hidden" name="uri" value=""></form>')
-        html += '<details><summary>Merge songs into Library mix</summary><p>Combine Liked Songs and owned playlists into one private <b>Library mix</b> playlist (max 10,000 tracks, skips episodes).</p>' + f("merge", "Update Library mix") + '</details>'
-        html += ('<section><h2>Change Spotify Developer API (Password Required)</h2><p>Current App ID ends in <b>…' + esc(v["client"][-6:]) + '</b>. Register this exact callback on your replacement Spotify app:</p>'
-                 f'<code>{esc(sp.REDIRECT)}</code>' + f("authorize", "Authorize replacement developer app",
-                 '<label>Replacement Client ID (32 hex chars)<input name="client" pattern="[a-fA-F0-9]{32}" required></label>'
-                 '<label>Dashboard password (verified server-side)<input name="admin_password" type="password" autocomplete="current-password" required></label>') +
-                 '<p>Optional: prepare a 1-hour encrypted snapshot before switching.</p>'
-                 + f("snapshot", "Prepare temporary snapshot", kind="sub") + '</section>')
-    html += ('<details><summary>Disconnect &amp; erase data</summary><p>Remove all local/database connections, rules, snapshots, and state.</p>'
-             + f("erase", "Disconnect and erase", '<label>Type ERASE<input name="decision" required pattern="ERASE"></label>', "danger") + '</details>')
-    html += f("logout", "Sign out of dashboard", kind="sub")
-    return page("Your library", html)
+        html += '<section class="quick-links"><p class="note">Want automatic single-word genre playlists or Admin/API settings? Open <a href="/genres">Auto-Categorize</a> or <a href="/settings">Settings &amp; Admin</a>.</p></section>'
+    return page("Your library", html, nav=nav, active_path="/")
+
+
+def dashboard_genres(hub, nav):
+    v = hub.view
+    csrf = nav["csrf"]
+    def f(action, label, extra="", kind=""):
+        return form(csrf, action, label, '<input type="hidden" name="revision" value="' + v["rev"] + '"><input type="hidden" name="next" value="/genres">' + extra, kind)
+
+    html = hero_html(hub, "/genres")
+    if not v["active"]:
+        html += '<section><h2>Connect Spotify first</h2><p>Connect your Spotify account on <a href="/">Library &amp; Transfer</a> before configuring auto-categorization.</p></section>'
+        return page("Auto-Categorize", html, nav=nav, active_path="/genres")
+
+    def cat_card(title, acct, auto, smart, rules, en_act, pause_act, sync_act):
+        if not acct:
+            return f'<div class="canvas acct-empty"><h3>{title}</h3><p class="note">Not connected yet. Connect on <a href="/">Library &amp; Transfer</a>.</p></div>'
+        chk = "checked" if smart else ""
+        return (f'<div class="canvas"><h3>{title} · {esc(acct[0])}</h3>'
+                f'<p class="note">Status: <b>{"Auto-categorizing hourly" if auto else "Manual"}</b>. Checks custom rules, built-in catalog, and public Spotify user playlists for a clean single-word genre.</p>'
+                + f(en_act, "Save & enable auto-categorize",
+                    f'<label class="chk"><input type="checkbox" name="smart" value="1" {chk}> Use smart single-word genre matcher (includes public playlists)</label>'
+                    f'<label>Custom rules (one Genre = Artist per line)<textarea name="rules" rows="4" maxlength="5000" placeholder="Bollywood = Arijit Singh&#10;Pop = Taylor Swift">{esc(rules)}</textarea></label>')
+                + f(sync_act, "Categorize & sync now", kind="sub")
+                + (f(pause_act, "Pause auto-categorize", kind="sub") if auto else "")
+                + '</div>')
+
+    html += '<section><h2>Auto-Categorize Likes (Single-Word Genres)</h2><div class="dual-genres">'
+    html += cat_card("Old / Current Account", v["active"], v["auto"], v.get("smart", True), v["rules"], "enable", "pause", "sync")
+    html += cat_card("New / Destination Account", v["next"], v.get("next_auto", False), v.get("next_smart", True), v.get("next_rules", ""), "enable_target", "pause_target", "sync_target")
+    html += '</div></section>'
+    html += '<section><h2>Merge Songs into Library Mix</h2><p>Combine Liked Songs and owned playlists into one private <b>Library mix</b> playlist (1–10,000 tracks, skips episodes).</p>' + f("merge", "Update Library mix") + '</section>'
+    return page("Auto-Categorize", html, nav=nav, active_path="/genres")
+
+
+def dashboard_settings(hub, nav):
+    v = hub.view
+    csrf = nav["csrf"]
+    def f(action, label, extra="", kind=""):
+        return form(csrf, action, label, '<input type="hidden" name="revision" value="' + v["rev"] + '"><input type="hidden" name="next" value="/settings">' + extra, kind)
+
+    html = hero_html(hub, "/settings")
+    if nav["role"] != "admin":
+        html += ('<section><h2>Admin Access Required</h2>'
+                 f'<p>Signed in as <b>{esc(nav["email"])}</b> (standard user). Admin authentication is required for User Management, Developer API changes, Snapshots, and Data Erasure.</p>'
+                 + form(csrf, "admin/unlock", "Unlock Admin session",
+                        '<label>Admin dashboard password<input name="admin_password" type="password" autocomplete="current-password" required></label>')
+                 + '</section>')
+        return page("Settings & Admin", html, nav=nav, active_path="/settings")
+
+    users_list = v.get("users") or []
+    user_rows = "".join(
+        f'<div class="user-row"><span>{esc(u)}</span>'
+        + form(csrf, "admin/users/remove", "Remove",
+               f'<input type="hidden" name="revision" value="{v["rev"]}"><input type="hidden" name="next" value="/settings"><input type="hidden" name="email" value="{esc(u)}">',
+               kind="pill-btn danger")
+        + '</div>'
+        for u in users_list
+    ) or '<p class="note">No user accounts added yet.</p>'
+
+    html += ('<section><h2>Admin · Manage App Users</h2>'
+             '<p>Add email and password credentials for people allowed to use Library &amp; Auto-Categorize pages. Passwords are stored salted &amp; hashed inside the encrypted vault.</p>'
+             + f("admin/users/add", "Add user account",
+                 '<label>User email<input name="email" type="email" required placeholder="user@example.com"></label>'
+                 '<label>User password (min 8 chars)<input name="user_password" type="password" minlength="8" autocomplete="new-password" required></label>')
+             + f'<div class="user-list">{user_rows}</div></section>')
+
+    html += ('<section><h2>Change Spotify Developer API (Admin Only)</h2>'
+             '<p>Current App ID ends in <b>…' + esc(v["client"][-6:]) + '</b>. Register this exact callback on your replacement Spotify app:</p>'
+             f'<code>{esc(sp.REDIRECT)}</code>'
+             + form(csrf, "authorize", "Authorize replacement developer app",
+                    '<input type="hidden" name="revision" value="' + v["rev"] + '">'
+                    '<label>Replacement Client ID (32 hex chars)<input name="client" pattern="[a-fA-F0-9]{32}" required></label>'
+                    '<label>Admin dashboard password<input name="admin_password" type="password" autocomplete="current-password" required></label>'))
+    if v["active"]:
+        html += '<p class="note">Optional: prepare a 1-hour encrypted snapshot before switching apps.</p>' + f("snapshot", "Prepare temporary snapshot", kind="sub")
+    html += '</section>'
+
+    html += ('<section><h2>Disconnect &amp; Erase Data (Admin Only)</h2>'
+             '<p>Remove all local/database Spotify connections, user accounts, rules, snapshots, and state.</p>'
+             + f("erase", "Disconnect and erase", '<label>Type ERASE<input name="decision" required pattern="ERASE"></label>', "danger")
+             + '</section>')
+    return page("Settings & Admin", html, nav=nav, active_path="/settings")
 
 
 def build(client, origin, password, secret, directory, store=None):
@@ -324,11 +399,21 @@ def build(client, origin, password, secret, directory, store=None):
                 attempts[:] = [t for t in attempts if t > now-300]
                 if len(attempts) >= 8:
                     return message("Too many attempts. Wait five minutes.",429)
-                if not secrets.compare_digest(password.encode(), data.get("password","").encode()):
-                    attempts.append(now)
-                    return message("Check the dashboard password.",401)
+                email_in = data.get("email", "").strip().casefold()
+                pw_in = data.get("password", "")
+                if not email_in or email_in == "admin":
+                    if not secrets.compare_digest(password.encode(), pw_in.encode()):
+                        attempts.append(now)
+                        return message("Check the admin dashboard password.", 401)
+                    role, user_email = "admin", "admin"
+                else:
+                    user_email = hub.verify_user(email_in, pw_in)
+                    if not user_email:
+                        attempts.append(now)
+                        return message("Check your email and password.", 401)
+                    role = "user"
                 sid = secrets.token_urlsafe(32)
-                sessions[sid] = (now+43200, secrets.token_urlsafe(32))
+                sessions[sid] = (now+43200, secrets.token_urlsafe(32), role, user_email)
                 response = go("/")
                 response.set_cookie(COOKIE,sid,secure=True,httponly=True,samesite="lax",max_age=43200)
                 return response
@@ -359,36 +444,72 @@ def build(client, origin, password, secret, directory, store=None):
                 return Response(status_code=401, headers=HEADERS)
             if not get:
                 return message("Please sign in again.",401)
-            return page("Welcome back",'<section><h2>Private dashboard</h2><p>Use your hosting password here. Enter your Spotify password only on Spotify.</p>'
-                        '<form method="post" action="/login"><label>Dashboard password<input name="password" type="password" autocomplete="current-password" required></label><button>Sign in</button></form></section>')
-        csrf = session[1]
+            return page("Sign in",'<section><h2>Sign in to Mixport</h2><p>Users added by the Admin sign in with email and password. Leave email blank to sign in as Admin with the dashboard password.</p>'
+                        '<form method="post" action="/login"><label>Email (leave blank for Admin)<input name="email" type="email" autocomplete="username" placeholder="user@example.com (or blank for Admin)"></label>'
+                        '<label>Password<input name="password" type="password" autocomplete="current-password" required></label><button>Sign in</button></form></section>')
+        csrf, role, user_email = session[1], session[2], session[3]
+        nav = {"csrf": csrf, "role": role, "email": user_email}
         ticket = request.cookies.get("__Host-confirm","")
         if get:
             if path == "/status":
                 return JSONResponse({"busy": hub.busy, "status": hub.status, "progress": hub.progress, "last": hub.view["last"]}, headers=HEADERS)
-            if path != "/":
+            if path not in ("/", "/genres", "/settings"):
                 return message("Page unavailable.",404)
             if ticket in confirms:
                 a = confirms[ticket][1]
                 return page("Confirm listener",f'<section><div class="acct-top">{avatar_html(a.get("avatar",""), a["label"])}<div><h2>{esc(a["label"])}</h2><small>App ending in {esc(a["client"][-6:])}</small></div></div><p class="note">Store an encrypted login for this account. A different listener or app will be staged until you approve the transfer.</p>'
-                            + form(csrf,"confirm","Use this account")+form(csrf,"discard","Cancel",kind="sub")+"</section>")
-            return dashboard(hub,csrf)
+                            + form(csrf,"confirm","Use this account")+form(csrf,"discard","Cancel",kind="sub")+"</section>", nav=nav, active_path=path)
+            if path == "/genres":
+                return dashboard_genres(hub, nav)
+            if path == "/settings":
+                return dashboard_settings(hub, nav)
+            return dashboard_library(hub, nav)
         if not secrets.compare_digest(data.get("nonce","").encode(),csrf.encode()):
             return message("Session changed. Reload the dashboard.",403)
+        next_path = data.get("next", "/")
+        if next_path not in ("/", "/genres", "/settings"):
+            next_path = "/"
         if path == "/logout":
             sessions.pop(cookie,None)
             confirms.pop(ticket,None)
             response = go()
             response.delete_cookie(COOKIE,secure=True,httponly=True,samesite="lax")
             return response
+        if path == "/admin/unlock":
+            attempts[:] = [t for t in attempts if t > now - 300]
+            if len(attempts) >= 8:
+                return message("Too many password attempts. Wait five minutes.", 429)
+            if not secrets.compare_digest(password.encode(), data.get("admin_password", "").encode()):
+                attempts.append(now)
+                return message("Check the admin dashboard password.", 401)
+            sessions.pop(cookie, None)
+            new_sid = secrets.token_urlsafe(32)
+            sessions[new_sid] = (now + 43200, secrets.token_urlsafe(32), "admin", "admin")
+            response = go("/settings")
+            response.set_cookie(COOKIE, new_sid, secure=True, httponly=True, samesite="lax", max_age=43200)
+            return response
+        if path in ("/admin/users/add", "/admin/users/remove"):
+            if role != "admin":
+                return message("Admin login required for user management.", 403)
+            if path == "/admin/users/add":
+                error = hub.submit("add_user", {"email": data.get("email", ""), "password": data.get("user_password", "")}, data.get("revision", ""))
+            else:
+                target_email = data.get("email", "").strip().casefold()
+                for s_id, s_val in list(sessions.items()):
+                    if s_val[2] == "user" and s_val[3] == target_email:
+                        del sessions[s_id]
+                error = hub.submit("remove_user", {"email": target_email}, data.get("revision", ""))
+            return message(error, 409) if error else go("/settings")
         if path == "/authorize":
             if "client" in data:
+                if role != "admin":
+                    return message("Admin login required to change the developer app.", 403)
                 attempts[:] = [t for t in attempts if t > now - 300]
                 if len(attempts) >= 8:
                     return message("Too many password attempts. Wait five minutes.", 429)
                 if not secrets.compare_digest(password.encode(), data.get("admin_password", "").encode()):
                     attempts.append(now)
-                    return message("Enter your dashboard password to change the developer app.", 401)
+                    return message("Enter your admin password to change the developer app.", 401)
             cid = data.get("client",hub.view["client"]).strip().lower()
             if not re.fullmatch("[a-f0-9]{32}",cid):
                 return message("Enter the 32-character Client ID.")
@@ -422,6 +543,8 @@ def build(client, origin, password, secret, directory, store=None):
             payload = {"side": data.get("side", "active"), "pid": data.get("pid", ""), "uri": data.get("uri", "")}
             error = hub.submit("dedupe_playlist", payload, data.get("revision", ""))
         elif path in ("/transfer","/recover","/cancel","/merge","/sync","/sync_target","/pause","/pause_target","/snapshot","/erase","/accept"):
+            if path in ("/snapshot", "/recover", "/erase", "/accept") and role != "admin":
+                return message("Admin login required for sensitive actions.", 403)
             if path in ("/erase","/accept") and data.get("decision") != path[1:].upper():
                 return message("Type the confirmation word.")
             if path == "/erase":
@@ -431,7 +554,7 @@ def build(client, origin, password, secret, directory, store=None):
             error = hub.submit(path[1:],data.get("rules",""), None if path == "/erase" else data.get("revision",""))
         else:
             return message("Unknown action.",404)
-        return message(error,409) if error else go()
+        return message(error,409) if error else go(next_path)
 
     app = Starlette(routes=[Route("/{path:path}",route,methods=["GET","POST"])], lifespan=lifespan)
     app.state.hub = hub

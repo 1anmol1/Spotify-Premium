@@ -320,6 +320,54 @@ class Tests(unittest.TestCase):
             self.assertEqual(ok.status_code, 200)
             self.assertIn("Continue to Spotify", ok.text)
 
+    def test_pages_admin_and_user_accounts(self):
+        base = "https://example.test"
+        website = app.build(self.client, base, self.passwd, self.key, self.root)
+        with TestClient(website, base_url=base, headers={"Origin": base}) as admin_c:
+            # Admin login (blank email + dashboard password)
+            login = admin_c.post("/login", data={"password": self.passwd})
+            self.assertIn("Admin", login.text)
+            self.assertEqual(admin_c.get("/genres").status_code, 200)
+            settings_page = admin_c.get("/settings")
+            self.assertEqual(settings_page.status_code, 200)
+            self.assertIn("Manage App Users", settings_page.text)
+            nonce = re.search('name="nonce" value="([^"]+)"', settings_page.text)[1]
+
+            # Add user with email + password; plaintext password never stored in vault
+            rev = re.search('name="revision" value="([^"]+)"', settings_page.text)[1]
+            add_res = admin_c.post("/admin/users/add", data={"nonce": nonce, "revision": rev, "email": "friend@example.com", "user_password": "StrongUserPass1!"})
+            self.assertEqual(add_res.status_code, 200)
+            for _ in range(50):
+                if "friend@example.com" in website.state.hub.view["users"]:
+                    break
+                time.sleep(.02)
+            self.assertIn("friend@example.com", website.state.hub.view["users"])
+            self.assertNotIn("StrongUserPass1!", json.dumps(website.state.hub.data))
+
+            # Standard user login with email + password
+            with TestClient(website, base_url=base, headers={"Origin": base}) as user_c:
+                bad_user = user_c.post("/login", data={"email": "friend@example.com", "password": "wrong"})
+                self.assertEqual(bad_user.status_code, 401)
+                ok_user = user_c.post("/login", data={"email": "friend@example.com", "password": "StrongUserPass1!"})
+                self.assertEqual(ok_user.status_code, 200)
+                self.assertIn("friend@example.com", ok_user.text)
+                self.assertEqual(user_c.get("/genres").status_code, 200)
+                u_settings = user_c.get("/settings")
+                self.assertIn("Admin Access Required", u_settings.text)
+                u_nonce = re.search('name="nonce" value="([^"]+)"', u_settings.text)[1]
+                # Blocked from sensitive admin endpoints
+                self.assertEqual(user_c.post("/admin/users/add", data={"nonce": u_nonce, "email": "x@y.com", "user_password": "abcdefgh"}).status_code, 403)
+                self.assertEqual(user_c.post("/authorize", data={"nonce": u_nonce, "client": "b" * 32, "admin_password": self.passwd}).status_code, 403)
+                self.assertEqual(user_c.post("/erase", data={"nonce": u_nonce, "decision": "ERASE"}).status_code, 403)
+
+                # Removing user revokes their active session immediately
+                admin_c.post("/admin/users/remove", data={"nonce": nonce, "email": "friend@example.com", "revision": website.state.hub.view["rev"]})
+                for _ in range(50):
+                    if "friend@example.com" not in website.state.hub.view["users"]:
+                        break
+                    time.sleep(.02)
+                self.assertIn("Sign in to Mixport", user_c.get("/").text)
+
 
 if __name__=="__main__":
     unittest.main()
