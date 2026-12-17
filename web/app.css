@@ -197,8 +197,8 @@ button:disabled { opacity: .55; cursor: wait; transform: none; }
 .spotify-shell.is-collapsed-left .pane-active,
 .spotify-shell.is-collapsed-right .pane-next { padding: 10px 6px; }
 
-.spotify-shell.is-collapsed-left .pane-active .avatar,
-.spotify-shell.is-collapsed-left .pane-active .acct-id,
+.spotify-shell.is-collapsed-left .pane-active .acct-id strong,
+.spotify-shell.is-collapsed-left .pane-active .acct-id small,
 .spotify-shell.is-collapsed-left .pane-active .head-actions form,
 .spotify-shell.is-collapsed-left .pane-active .create-box,
 .spotify-shell.is-collapsed-left .pane-active .lib-bar,
@@ -208,10 +208,10 @@ button:disabled { opacity: .55; cursor: wait; transform: none; }
 .spotify-shell.is-collapsed-left .pane-active .folder-create,
 .spotify-shell.is-collapsed-left .pane-active .folder-empty,
 .spotify-shell.is-collapsed-left .pane-active .pl-group:not(.folder-group) > .inline-songs,
-.spotify-shell.is-collapsed-left .pane-active.acct-empty .pane-body,
-.spotify-shell.is-collapsed-left .pane-active.acct-empty .role-tag,
-.spotify-shell.is-collapsed-right .pane-next .avatar,
-.spotify-shell.is-collapsed-right .pane-next .acct-id,
+.spotify-shell.is-collapsed-left .pane-active.acct-empty .pane-body p,
+.spotify-shell.is-collapsed-left .pane-active.acct-empty .pane-body h3,
+.spotify-shell.is-collapsed-right .pane-next .acct-id strong,
+.spotify-shell.is-collapsed-right .pane-next .acct-id small,
 .spotify-shell.is-collapsed-right .pane-next .head-actions form,
 .spotify-shell.is-collapsed-right .pane-next .create-box,
 .spotify-shell.is-collapsed-right .pane-next .lib-bar,
@@ -221,8 +221,8 @@ button:disabled { opacity: .55; cursor: wait; transform: none; }
 .spotify-shell.is-collapsed-right .pane-next .folder-create,
 .spotify-shell.is-collapsed-right .pane-next .folder-empty,
 .spotify-shell.is-collapsed-right .pane-next .pl-group:not(.folder-group) > .inline-songs,
-.spotify-shell.is-collapsed-right .pane-next.acct-empty .pane-body,
-.spotify-shell.is-collapsed-right .pane-next.acct-empty .role-tag { display: none !important; }
+.spotify-shell.is-collapsed-right .pane-next.acct-empty .pane-body p,
+.spotify-shell.is-collapsed-right .pane-next.acct-empty .pane-body h3 { display: none !important; }
 
 .spotify-shell.is-collapsed-left .pane-active .canvas-head,
 .spotify-shell.is-collapsed-right .pane-next .canvas-head {
@@ -230,11 +230,27 @@ button:disabled { opacity: .55; cursor: wait; transform: none; }
 }
 .spotify-shell.is-collapsed-left .pane-active .acct-top,
 .spotify-shell.is-collapsed-right .pane-next .acct-top {
-  flex: 0 0 auto; justify-content: center; width: auto;
+  flex: 0 0 auto; flex-direction: column; align-items: center; justify-content: center; gap: 6px; width: 100%;
+}
+.spotify-shell.is-collapsed-left .pane-active .acct-id,
+.spotify-shell.is-collapsed-right .pane-next .acct-id {
+  flex: 0 0 auto; width: 100%; text-align: center;
+}
+.spotify-shell.is-collapsed-left .pane-active .role-tag,
+.spotify-shell.is-collapsed-right .pane-next .role-tag {
+  font-size: 9px; letter-spacing: .5px; text-align: center;
+}
+.spotify-shell.is-collapsed-left .pane-active .avatar,
+.spotify-shell.is-collapsed-right .pane-next .avatar {
+  width: 34px; height: 34px; font-size: 14px;
 }
 .spotify-shell.is-collapsed-left .pane-active .pane-bar,
 .spotify-shell.is-collapsed-right .pane-next .pane-bar {
-  justify-content: center; border-bottom: 0; padding-bottom: 0;
+  flex-direction: column; align-items: center; gap: 6px; border-bottom: 0; padding-bottom: 6px;
+}
+.spotify-shell.is-collapsed-left .pane-active.acct-empty .pane-body button,
+.spotify-shell.is-collapsed-right .pane-next.acct-empty .pane-body button {
+  padding: 6px 4px; font-size: 11px; min-height: 32px; border-radius: 8px;
 }
 .spotify-shell.is-collapsed-left .pane-active .toggle-create,
 .spotify-shell.is-collapsed-right .pane-next .toggle-create {
@@ -285,6 +301,7 @@ button:disabled { opacity: .55; cursor: wait; transform: none; }
   width: 132px; height: 132px; border-radius: 8px; flex-shrink: 0; object-fit: cover; box-shadow: 0 10px 30px #00000080;
 }
 .cs-cover .big-cover, .cs-cover .heart-tile { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 46px; }
+.cs-cover .heart-tile svg, .cs-cover .fallback svg { width: 48px; height: 48px; }
 .cs-head-info { min-width: 0; }
 .cs-head-info h2 { font-size: clamp(22px, 3.2vw, 38px); line-height: 1.06; margin: 4px 0 8px; letter-spacing: -.04em; overflow-wrap: break-word; }
 .cs-toolbar { padding: 12px 18px; flex-wrap: wrap; background: #161616; border-bottom: 1px solid var(--line); justify-content: flex-start; gap: 10px; }

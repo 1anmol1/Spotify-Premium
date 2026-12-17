@@ -79,17 +79,24 @@ def form(token, action, label, content="", kind="", attrs=""):
             f'{content}<button class="{kind}">{esc(label)}</button></form>')
 
 
-def avatar_html(url, label):
+HEART_SVG = ('<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">'
+             '<path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" fill="currentColor"/></svg>')
+NOTE_SVG = ('<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">'
+            '<path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z" fill="currentColor"/></svg>')
+
+
+def avatar_html(url, label, tip=""):
+    tip_attr = f' data-tip="{esc(tip)}"' if tip else ""
     if url and url.startswith("https://"):
-        return f'<img class="avatar" src="{esc(url)}" alt="" width="48" height="48">'
+        return f'<img class="avatar" src="{esc(url)}" alt="" width="48" height="48"{tip_attr}>'
     ch = esc((label or "S")[:1].upper())
-    return f'<span class="avatar fallback" aria-hidden="true">{ch}</span>'
+    return f'<span class="avatar fallback" aria-hidden="true"{tip_attr}>{ch}</span>'
 
 
 def cover_html(url, cls="cover"):
     if url and url.startswith("https://"):
         return f'<img class="{cls}" src="{esc(url)}" alt="" loading="lazy">'
-    return f'<span class="{cls} fallback" aria-hidden="true">♪</span>'
+    return f'<span class="{cls} fallback" aria-hidden="true">{NOTE_SVG}</span>'
 
 
 def render_table(tracks, list_id, side, has_other, owned_pl=False):
@@ -150,10 +157,9 @@ def render_canvas(side, acct, preview, csrf, rev, has_other):
     role = "Current" if side == "active" else "Destination"
     badge = "Old account" if side == "active" else "New account"
     arrow = "→" if side == "active" else "←"
-    rail_svg = (
-        '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">'
-        '<rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/>'
-        f'<line x1="{"5.5" if side == "active" else "10.5"}" y1="2.5" x2="{"5.5" if side == "active" else "10.5"}" y2="13.5" stroke="currentColor" stroke-width="1.4"/>'
+    lib_svg = (
+        '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">'
+        '<path d="M3 3.5v13M7.5 3.5v13M11.5 4.2l4.8 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'
         '</svg>'
     )
     folder_svg = (
@@ -168,7 +174,7 @@ def render_canvas(side, acct, preview, csrf, rev, has_other):
         '</svg>'
     )
     collapse_btn = (f'<button type="button" class="rail-btn" id="toggle-{side}" data-side="{side}" aria-expanded="true" '
-                    f'data-tip="Minimize or expand {badge} sidebar">{rail_svg}</button>')
+                    f'data-tip="Minimize or expand {badge} sidebar">{lib_svg}</button>')
     def f(action, label, extra="", kind="", attrs=""):
         return form(csrf, action, label, '<input type="hidden" name="revision" value="' + rev + '">' + extra, kind, attrs)
 
@@ -186,7 +192,7 @@ def render_canvas(side, acct, preview, csrf, rev, has_other):
     likes_total = preview.get("likes_total") if preview.get("likes_total") is not None else len(liked)
     sync_act = "sync" if side == "active" else "sync_target"
 
-    head = (f'<div class="canvas-head"><div class="acct-top">{collapse_btn}{avatar_html(acct[2] if len(acct)>2 else "", acct[0])}'
+    head = (f'<div class="canvas-head"><div class="acct-top">{collapse_btn}{avatar_html(acct[2] if len(acct)>2 else "", acct[0], f"{badge} · {acct[0]}")}'
             f'<div class="acct-id"><span class="role-tag">{badge}</span><strong data-tip="{esc(role)} · {esc(acct[0])}">{esc(role)} · {esc(acct[0])}</strong>'
             f'<small>App …{esc(acct[1])}</small></div></div>'
             f'<div class="head-actions">'
@@ -208,7 +214,7 @@ def render_canvas(side, acct, preview, csrf, rev, has_other):
                    f'data-title="Liked Songs" data-owner="{esc(acct[0])}" data-count="{likes_total}" data-dur="{esc(liked_dur)}" data-owned="0" data-cover="" '
                    f'data-drop-side="{side}" data-drop-target="__liked__" data-search="liked songs" data-tip="Liked Songs · {likes_total} songs">'
                    f'<button type="button" class="chev" data-tip="Expand or minimize songs" aria-expanded="{"true" if side == "active" else "false"}">{"▾" if side == "active" else "▸"}</button>'
-                   f'<span class="heart-tile" aria-hidden="true">♥</span>'
+                   f'<span class="heart-tile" aria-hidden="true">{HEART_SVG}</span>'
                    f'<div class="pl-meta"><strong>Liked Songs</strong><small>{pin_svg} Playlist · {likes_total} songs</small></div></div>'
                    f'<div class="inline-songs"><div class="inline-inner">{render_table(liked, "__liked__", side, has_other)}</div></div></div>')
 
@@ -278,7 +284,7 @@ def render_center_stage(v, csrf, has_both):
     active = v.get("active")
     if not active:
         return ('<div id="center-stage" class="canvas center-stage is-empty">'
-                '<div class="center-hero"><span class="heart-tile big-cover" aria-hidden="true">♥</span>'
+                f'<div class="center-hero"><span class="heart-tile big-cover" aria-hidden="true">{HEART_SVG}</span>'
                 '<div><span class="role-tag">Spotify Library Workspace</span><h2>Connect your Spotify account</h2>'
                 '<p class="note">Sign in with your Old Spotify account on the left to inspect playlists, browse songs, and transfer to your New account.</p></div></div></div>')
     preview = v.get("preview") or {}
@@ -292,7 +298,7 @@ def render_center_stage(v, csrf, has_both):
     return (f'<div id="center-stage" class="canvas center-stage">'
             f'<div id="center-playlist-view">'
             f'<div class="center-hero">'
-            f'<div id="cs-cover" class="cs-cover"><span class="heart-tile big-cover" aria-hidden="true">♥</span></div>'
+            f'<div id="cs-cover" class="cs-cover"><span class="heart-tile big-cover" aria-hidden="true">{HEART_SVG}</span></div>'
             f'<div class="cs-head-info"><span id="cs-kind" class="role-tag">Old account · Liked Songs</span>'
             f'<h2 id="cs-title">Liked Songs</h2>'
             f'<p id="cs-meta" class="note">{esc(meta)}</p></div></div>'
@@ -346,7 +352,7 @@ def render_player_bar(v, csrf):
     return (
         f'<aside id="player-bar" class="player-bar" data-csrf="{csrf}" aria-label="Spotify Connect Playback">'
         '<div class="pb-left">'
-        '<div id="pb-cover" class="pb-cover"><span class="tcover fallback" aria-hidden="true">♪</span></div>'
+        '<div id="pb-cover" class="pb-cover"><span class="tcover fallback" aria-hidden="true">' + NOTE_SVG + '</span></div>'
         '<div class="pb-track"><strong id="pb-title">Spotify Connect Player</strong>'
         '<small id="pb-artist">Press ▶ on a track or click ↻ Sync player</small>'
         '<div id="pb-note" class="pb-note" hidden></div></div>'
@@ -695,7 +701,7 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
         if get and path[1:] in STATIC:
             name = path[1:]
             return Response((ROOT/"web"/name).read_bytes(), media_type=STATIC[name],
-                            headers={**HEADERS, "Cache-Control":"no-cache"})
+                            headers=HEADERS)
         if get and path == "/privacy":
             return page("Privacy & Security", """<section>
 <h2>1. Operator &amp; Access Scope</h2>

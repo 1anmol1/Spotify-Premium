@@ -53,6 +53,9 @@ document.addEventListener("submit", event => {
   }
 });
 
+const HEART_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" fill="currentColor"/></svg>';
+const NOTE_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z" fill="currentColor"/></svg>';
+
 function escHtml(s) {
   return String(s || "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 }
@@ -165,9 +168,9 @@ function openPlaylistInCenter(row) {
   if (csTitle) csTitle.textContent = title;
   if (csMeta) csMeta.textContent = `${owner} · ${count} songs` + (dur ? `, ${dur}` : "");
   if (csCover) {
-    if (pid === "__liked__") csCover.innerHTML = '<span class="heart-tile big-cover" aria-hidden="true">♥</span>';
+    if (pid === "__liked__") csCover.innerHTML = `<span class="heart-tile big-cover" aria-hidden="true">${HEART_SVG}</span>`;
     else if (cover) csCover.innerHTML = `<img src="${escHtml(cover)}" alt="">`;
-    else csCover.innerHTML = '<span class="pl-thumb fallback big-cover" aria-hidden="true">♪</span>';
+    else csCover.innerHTML = `<span class="pl-thumb fallback big-cover" aria-hidden="true">${NOTE_SVG}</span>`;
   }
   if (renameBtn) {
     renameBtn.hidden = !(owned && pid && pid !== "__liked__");
@@ -224,13 +227,13 @@ function openSongDetail(tr) {
   if (sdCover) {
     sdCover.innerHTML = activeSongCtx.cover
       ? `<img src="${escHtml(activeSongCtx.cover)}" alt="">`
-      : '<span class="tcover fallback big-cover" aria-hidden="true">♪</span>';
+      : `<span class="tcover fallback big-cover" aria-hidden="true">${NOTE_SVG}</span>`;
   }
   if (sdTitle) sdTitle.textContent = activeSongCtx.name;
   if (sdMeta) sdMeta.textContent = [activeSongCtx.artists, activeSongCtx.album, activeSongCtx.dur].filter(Boolean).join(" · ");
   if (sdArtists) {
     sdArtists.innerHTML = activeSongCtx.artists.split(",").map(a => a.trim()).filter(Boolean)
-      .map(a => `<div class="artist-pill"><span class="tcover fallback">♪</span><span>${escHtml(a)}</span></div>`).join("");
+      .map(a => `<div class="artist-pill"><span class="tcover fallback">${NOTE_SVG}</span><span>${escHtml(a)}</span></div>`).join("");
   }
   if (sdDedupe) sdDedupe.hidden = !(activeSongCtx.dup && activeSongCtx.owned);
   const moveLikedBtn = document.querySelector("#sd-move-liked");
@@ -752,7 +755,7 @@ function renderPlayerUI(st) {
     if (cover) {
       cover.innerHTML = st.track.cover
         ? `<img class="tcover" src="${escHtml(st.track.cover)}" alt="">`
-        : '<span class="tcover fallback" aria-hidden="true">♪</span>';
+        : `<span class="tcover fallback" aria-hidden="true">${NOTE_SVG}</span>`;
     }
     if (title) title.textContent = st.track.name || "Spotify";
     if (artist) artist.textContent = st.track.artists || st.track.artist || "";
