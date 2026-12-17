@@ -115,7 +115,17 @@ def render_table(tracks, list_id, side, has_other, owned_pl=False):
         dur_ms = int(t.get("duration_ms") or 0)
         cover = esc(t.get("cover", ""))
         dup = bool(t.get("duplicate"))
-        dup_badge = '<span class="dup-badge" data-tip="Duplicate song in playlist">Duplicate</span>' if dup else ""
+        dup_kind = t.get("dup_kind", "")
+        diff_users = t.get("diff_users") or []
+        if dup and diff_users:
+            who = ", ".join(diff_users[:3]) + ("…" if len(diff_users) > 3 else "")
+            dup_badge = f'<span class="dup-badge is-diff-user" data-tip="Same or similar song added by different users: {esc(", ".join(diff_users))}">⚠ Diff users ({esc(who)})</span>'
+        elif dup and dup_kind == "similar":
+            dup_badge = '<span class="dup-badge is-sim" data-tip="Similar version of another song in this playlist">Similar</span>'
+        elif dup:
+            dup_badge = '<span class="dup-badge" data-tip="Duplicate song in playlist">Duplicate</span>'
+        else:
+            dup_badge = ""
         play_btn = f'<button type="button" class="mini-play" data-play-uri="{uri}" data-play-side="{side}" data-tip="Play on active Spotify device">▶</button>' if uri else ""
         q_btn = f'<button type="button" class="mini-queue" data-queue-uri="{uri}" data-play-side="{side}" data-tip="Add song to Spotify queue">+Q</button>' if uri else ""
         dedupe_btn = (f'<button type="button" class="mini-dedupe" data-dedupe-side="{side}" '
@@ -125,7 +135,7 @@ def render_table(tracks, list_id, side, has_other, owned_pl=False):
                     f'data-move-side="{side}" data-tip="Move song to opposite account">{arrow}</button>' if has_other else "")
         rows.append(
             f'<tr class="track-row{" is-dup" if dup else ""}" draggable="true" data-kind="track" data-id="{uri}" data-side="{side}" '
-            f'data-idx="{idx}" data-name="{name}" data-artists="{artists}" data-artist="{artist_attr}" data-album="{album}" data-date="{added}" data-dur="{dur}" data-dur-ms="{dur_ms}" data-cover="{cover}" data-dup="{"1" if dup else "0"}" data-owned="{"1" if owned_pl else "0"}" data-list-id="{esc(list_id)}" '
+            f'data-idx="{idx}" data-name="{name}" data-artists="{artists}" data-artist="{artist_attr}" data-album="{album}" data-date="{added}" data-dur="{dur}" data-dur-ms="{dur_ms}" data-cover="{cover}" data-dup="{"1" if dup else "0"}" data-diff-users="{esc(", ".join(diff_users))}" data-owned="{"1" if owned_pl else "0"}" data-list-id="{esc(list_id)}" '
             f'data-search="{esc((name + " " + artists + " " + album).lower())}">'
             f'<td class="col-num">{idx}</td>'
             f'<td class="col-title"><div class="tcell">{cover_html(t.get("cover"), "tcover")}'
@@ -230,7 +240,10 @@ def render_canvas(side, acct, preview, csrf, rev, has_other):
         pcount = p.get("count") if p.get("count") is not None else len(p.get("tracks") or [])
         pdur = _fmt_total_dur(p.get("tracks") or [])
         pcover = esc(p.get("cover", ""))
-        sub_label = f"Genre · {pcount} songs" if is_genre_pl else f"Playlist · {powner} · {pcount} songs"
+        dup_cnt = int(p.get("dup_count") or 0)
+        diff_names = p.get("diff_user_names") or []
+        dup_note = f" · ⚠ {dup_cnt} dup" + (" (diff users)" if diff_names else "") if dup_cnt else ""
+        sub_label = (f"Genre · {pcount} songs" if is_genre_pl else f"Playlist · {powner} · {pcount} songs") + dup_note
         move_btn = (f'<button type="button" class="mini-move" data-move-kind="playlist" data-move-id="{pid}" '
                     f'data-move-side="{side}" data-tip="Transfer playlist to opposite account">{arrow}</button>' if has_other else "")
         drop_attr = f' data-drop-side="{side}" data-drop-target="{pid}"' if p.get("owned") else ""
@@ -238,7 +251,7 @@ def render_canvas(side, acct, preview, csrf, rev, has_other):
         item_html = (
             f'<div class="pl-group{" is-genre-item" if is_genre_pl else ""}" data-group="{pid}" data-side="{side}">'
             f'<div class="pl-row drop-slot" draggable="true" data-kind="playlist" data-id="{pid}" data-uri="{esc(p.get("uri", ""))}" data-side="{side}" '
-            f'data-toggle="{pid}" data-open-center="1" data-title="{pname}" data-owner="{powner}" data-count="{pcount}" data-dur="{esc(pdur)}" data-owned="{"1" if p.get("owned") else "0"}" data-cover="{pcover}" '
+            f'data-toggle="{pid}" data-open-center="1" data-title="{pname}" data-owner="{powner}" data-count="{pcount}" data-dur="{esc(pdur)}" data-owned="{"1" if p.get("owned") else "0"}" data-cover="{pcover}" data-dup-count="{dup_cnt}" data-diff-users="{esc(", ".join(diff_names))}" '
             f'{drop_attr} data-search="{esc(raw_name.lower())}" data-tip="{display_name} · {pcount} songs">'
             f'<button type="button" class="chev" data-tip="Expand or minimize songs" aria-expanded="false">▸</button>'
             f'{cover_html(p.get("cover"), "pl-thumb")}'
@@ -318,6 +331,9 @@ def render_center_stage(v, csrf, has_both):
             f'<form action="/rename_playlist" method="post"><input type="hidden" name="nonce" value="{csrf}"><input type="hidden" name="revision" value="{v["rev"]}">'
             f'<input type="hidden" id="cs-rename-side" name="side" value="active"><input type="hidden" id="cs-rename-pid" name="pid" value="">'
             f'<input id="cs-rename-input" name="name" maxlength="100" required placeholder="Playlist name"><button class="pill-btn">Save name</button></form></div>'
+            f'<div id="cs-dup-banner" class="dup-banner" hidden>'
+            f'<span id="cs-dup-msg"></span>'
+            f'<button type="button" id="cs-dedupe-all" class="pill-btn danger" data-tip="Remove all duplicate and similar songs from this playlist">✕ Remove all similar songs</button></div>'
             f'<div id="cs-table-host">{render_table(liked, "__liked__", "active", has_both)}</div>'
             f'</div>'
             f'<div id="center-song-view" hidden>'
@@ -434,6 +450,37 @@ def dashboard_library(hub, nav):
     if has_both:
         html += f("authorize", "Reconnect an account", kind="sub")
     html += '</section>'
+
+    pool = v.get("pool") or []
+    pool_checks = "".join(
+        f'<div class="pool-row">'
+        f'<label class="chk pool-chk"><input type="checkbox" name="sources" value="{esc(a["id"])}"> '
+        f'{avatar_html(a.get("avatar",""), a["label"])}<span>{esc(a["label"])}</span><small>…{esc(a["client"])}</small></label>'
+        f'<button type="button" class="pill-btn sub pool-remove" data-remove-id="{esc(a["id"])}" data-tip="Remove account from Multi-Account Sync">Remove</button>'
+        '</div>'
+        for a in pool
+    ) or '<p class="note">Connect two or more Spotify accounts below to merge their songs and playlists into one chosen account.</p>'
+    pool_opts = "".join(f'<option value="{esc(a["id"])}">{esc(a["label"])}</option>' for a in pool)
+    multi_form = (
+        f'<form id="multi-sync-form" action="/multi_sync" method="post">'
+        f'<input type="hidden" name="nonce" value="{csrf}"><input type="hidden" name="revision" value="{v["rev"]}">'
+        '<div class="pool-list">'
+        '<div class="pool-head"><strong>1. Select source accounts to sync songs from:</strong>'
+        '<button type="button" id="pool-select-all" class="pill-btn sub">Select all</button></div>'
+        + pool_checks +
+        '</div>'
+        + (f'<label class="pool-target-lbl">2. Choose destination account to receive all songs:<select name="target" required>{pool_opts}</select></label>'
+           '<button class="button" data-tip="Copy all songs, albums, and playlists from checked accounts into chosen account (duplicates skipped)">Sync checked accounts → Selected account</button>'
+           if len(pool) >= 2 else "")
+        + '</form>'
+        + f'<form id="pool-remove-form" action="/pool/remove" method="post" hidden><input type="hidden" name="nonce" value="{csrf}"><input type="hidden" name="revision" value="{v["rev"]}"><input type="hidden" name="id" value=""></form>'
+    ) if pool else ""
+    html += (
+        '<details class="acc-panel" open><summary><span class="sum-arrow">▾</span> Multi-Account → Single-Account Sync</summary>'
+        '<p class="note">Connect multiple Spotify accounts, choose which accounts to pull songs from, and pick the single destination account to receive everything without duplicates.</p>'
+        + f("authorize", "+ Connect another Spotify account", '<input type="hidden" name="mode" value="pool">', kind="sub")
+        + multi_form + '</details>'
+    )
 
     if active:
         html += ('<form id="dedupe-form" action="/dedupe_playlist" method="post" hidden>'
@@ -739,7 +786,8 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 if len(body)+len(chunk)>24000:
                     return message("Form too large.",413)
                 body.extend(chunk)
-            data = {k:v[0] for k,v in parse_qs(body.decode(errors="replace")).items()}
+            raw_qs = parse_qs(body.decode(errors="replace"))
+            data = {k:v[0] for k,v in raw_qs.items()}
             if path == "/login":
                 attempts[:] = [t for t in attempts if t > now-300]
                 if len(attempts) >= 8:
@@ -765,7 +813,8 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
             state = pending.pop(q.get("state",""),None)
             if not state or not q.get("code"):
                 return message("Expired or cancelled Spotify sign-in. Start again.")
-            _, verifier, cid, owner = state
+            _, verifier, cid, owner = state[:4]
+            mode = state[4] if len(state) > 4 else "slot"
             try:
                 tokens = await run_in_threadpool(sp.exchange, {"grant_type":"authorization_code", "client_id":cid,
                     "redirect_uri":sp.REDIRECT, "code":q["code"], "code_verifier":verifier})
@@ -774,7 +823,7 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 if owner not in sessions:
                     return message("Dashboard session ended. Sign in again.")
                 ticket = secrets.token_urlsafe(32)
-                confirms[ticket] = (time.monotonic()+300, {"client":cid, "label":sp.describe(p), "id":p["id"], "avatar":sp.cover_url(p), "token":api.refresh})
+                confirms[ticket] = (time.monotonic()+300, {"client":cid, "label":sp.describe(p), "id":p["id"], "avatar":sp.cover_url(p), "token":api.refresh, "mode":mode})
                 response = go("/")
                 response.set_cookie("__Host-confirm",ticket,secure=True,httponly=True,samesite="lax",max_age=300)
                 return response
@@ -914,7 +963,8 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
             except sp.StopSync as error:
                 return message(str(error),429)
             state, verifier, url = sp.auth_url(cid,sp.WRITE)
-            pending[state] = (now+600,verifier,cid,cookie)
+            mode = "pool" if data.get("mode") == "pool" else "slot"
+            pending[state] = (now+600,verifier,cid,cookie,mode)
             return page("Connect Spotify",'<section>Approve access to read your library, add saves and follows, and edit playlists. Confirm the account after Spotify sends you back.<p><a class="button" href="'+esc(url)+'">Continue to Spotify ↗</a></p><a href="/">Cancel</a></section>')
         if path in ("/confirm","/discard"):
             record = confirms.pop(ticket,None)
@@ -965,6 +1015,10 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
         elif path == "/rename_playlist":
             payload = {"side": data.get("side", "active"), "pid": data.get("pid", ""), "name": data.get("name", "")}
             error = hub.submit("rename_playlist", payload, data.get("revision", ""))
+        elif path == "/multi_sync":
+            error = hub.submit("multi_sync", {"sources": raw_qs.get("sources", []), "target": data.get("target", "")}, data.get("revision", ""))
+        elif path == "/pool/remove":
+            error = hub.submit("remove_pool", {"id": data.get("id", "")}, data.get("revision", ""))
         elif path == "/dedupe_playlist":
             payload = {"side": data.get("side", "active"), "pid": data.get("pid", ""), "uri": data.get("uri", "")}
             error = hub.submit("dedupe_playlist", payload, data.get("revision", ""))

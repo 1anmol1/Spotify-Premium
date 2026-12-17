@@ -12,8 +12,9 @@ def stamp(epoch=None):
 
 
 def blank(client):
-    return {"client": client, "active": None, "next": None, "auto": False, "smart": True,
-            "allow_generes": False, "include_playlists": False, "rules": "", "genre_summary": [], "recommendations": [], "insights": {},
+    return {"client": client, "active": None, "next": None, "pool": [], "auto": False, "smart": True,
+            "allow_generes": False, "include_playlists": False, "rules": "", "genre_summary": [], "recommendations": [],
+            "search_results": [], "search_query": "", "insights": {},
             "prefix": "Mixport likes " + secrets.token_hex(12) + " / ", "genres": {},
             "snapshot": None, "copies": {}, "merge": {}, "preview": {}, "users": {}, "admin_auth": {}, "last": ""}
 
@@ -95,6 +96,11 @@ class Hub:
         view["next_rules"] = dest.get("rules", "")
         view["users"] = sorted((d.get("users") or {}).keys())
         view["admin_email"] = (d.get("admin_auth") or {}).get("email", "")
+        pool_map = {}
+        for a in list(d.get("pool") or []) + [d.get("active"), d.get("next")]:
+            if a and a.get("id"):
+                pool_map[a["id"]] = {"id": a["id"], "label": a["label"], "client": a["client"][-6:], "avatar": a.get("avatar", "")}
+        view["pool"] = list(pool_map.values())
         for key in ("active", "next"):
             a = d[key]
             view[key] = (a["label"], a["client"][-6:], a.get("avatar", "")) if a else None
@@ -131,11 +137,11 @@ class Hub:
                 sp.GATE.cancelled = True
             elif self.busy or sp.GATE.cancelled:
                 return "A task is running. Refresh before trying again."
-            elif job in ("sync", "snapshot", "merge", "transfer", "recover", "enable", "enable_target", "sync_target", "recommend", "insights"):
+            elif job in ("sync", "snapshot", "merge", "transfer", "recover", "enable", "enable_target", "sync_target", "recommend", "insights", "multi_sync"):
                 if time.monotonic() < self.last_click + 15 and self.last_click:
                     return "Wait 15 seconds between manual jobs."
                 self.last_click = time.monotonic()
-            elif job in ("move", "create_playlist", "dedupe_playlist", "add_rec", "rename_playlist", "search_catalog"):
+            elif job in ("move", "create_playlist", "dedupe_playlist", "add_rec", "rename_playlist", "search_catalog", "remove_pool"):
                 if time.monotonic() < self.last_click + 2 and self.last_click:
                     return "Wait a moment before the next move."
                 self.last_click = time.monotonic()
@@ -277,24 +283,71 @@ class Hub:
                 self.status = "User account not found."
             return
         if job == "connect":
-            if not active or (arg["id"], arg["client"]) == (active["id"], active["client"]):
-                d["active"] = arg
+            rec = {k: v for k, v in arg.items() if k in ("id", "client", "label", "avatar", "token")}
+            pool = d.setdefault("pool", [])
+            idx_p = next((i for i, x in enumerate(pool) if x.get("id") == rec["id"]), None)
+            if idx_p is not None:
+                pool[idx_p] = rec
+            elif len(pool) < 6:
+                pool.append(rec)
+            if arg.get("mode") == "pool":
+                self.status = f"Added {rec['label']} to Multi-Account Sync pool."
+                return
+            clean_arg = dict(arg)
+            clean_arg.pop("mode", None)
+            if not active or (clean_arg["id"], clean_arg["client"]) == (active["id"], active["client"]):
+                d["active"] = clean_arg
                 self.status = "Connected. You can now prepare a transfer or enable liked-song checks."
-            elif not dest or (dest["id"], dest["client"]) == (arg["id"], arg["client"]):
+            elif not dest or (dest["id"], dest["client"]) == (clean_arg["id"], clean_arg["client"]):
                 prev = dest or {}
-                arg["expires"] = time.time() + 86400
-                arg.setdefault("prefix", prev.get("prefix") or ("Mixport likes " + secrets.token_hex(12) + " / "))
-                arg.setdefault("genres", prev.get("genres", {}))
-                arg.setdefault("creating", prev.get("creating", {}))
-                arg.setdefault("rules", prev.get("rules", ""))
-                arg.setdefault("auto", prev.get("auto", False))
-                arg.setdefault("smart", prev.get("smart", True))
-                arg.setdefault("preview", prev.get("preview", {}))
+                clean_arg["expires"] = time.time() + 86400
+                clean_arg.setdefault("prefix", prev.get("prefix") or ("Mixport likes " + secrets.token_hex(12) + " / "))
+                clean_arg.setdefault("genres", prev.get("genres", {}))
+                clean_arg.setdefault("creating", prev.get("creating", {}))
+                clean_arg.setdefault("rules", prev.get("rules", ""))
+                clean_arg.setdefault("auto", prev.get("auto", False))
+                clean_arg.setdefault("smart", prev.get("smart", True))
+                clean_arg.setdefault("preview", prev.get("preview", {}))
                 d["incomplete"] = False
-                d["next"] = arg
+                d["next"] = clean_arg
                 self.status = "Review both listeners before transferring. No library changes yet."
             else:
                 raise sp.StopSync("Cancel the pending destination before choosing a different account.")
+            return
+        if job == "remove_pool":
+            pid = ((arg or {}).get("id") or "").strip()
+            d["pool"] = [x for x in (d.get("pool") or []) if x.get("id") != pid]
+            self.status = "Removed account from Multi-Account Sync pool."
+            return
+        if job == "multi_sync":
+            sources = list(dict.fromkeys((arg or {}).get("sources") or []))
+            target_id = ((arg or {}).get("target") or "").strip()
+            by_id = {a["id"]: a for a in ([active, dest] + (d.get("pool") or [])) if a and a.get("id")}
+            dst_acct = by_id.get(target_id)
+            if not dst_acct:
+                raise sp.StopSync("Select a connected destination account to receive songs.")
+            src_accts = [by_id[s] for s in sources if s in by_id and s != target_id]
+            if not src_accts:
+                raise sp.StopSync("Select at least one source account different from the destination account.")
+            dst_api, dst_profile = self.open(dst_acct)
+            copies = d.setdefault("copies", {})
+            total_saved, total_pls = 0, 0
+            for idx_s, src_acct in enumerate(src_accts, 1):
+                self.step(int((idx_s - 1) * 90 / len(src_accts)) + 5, f"Reading {src_acct['label']} ({idx_s}/{len(src_accts)})…")
+                src_api, src_prof = self.open(src_acct)
+                snap = sp.scan(src_api, src_prof, d["prefix"])
+                self.step(int((idx_s - 0.4) * 90 / len(src_accts)) + 5, f"Syncing {src_acct['label']} → {dst_acct['label']}…")
+                sp.deliver(dst_api, dst_profile, snap, src_acct["id"], copies, self.save)
+                total_saved += len(snap.get("saved") or [])
+                total_pls += len(snap.get("owned") or [])
+            self.step(95, "Refreshing destination preview…")
+            prev = sp.preview_library(dst_api, dst_profile)
+            if active and dst_acct["id"] == active["id"]:
+                d["preview"] = prev
+            if dest and dst_acct["id"] == dest["id"]:
+                dest["preview"] = prev
+            self.status = f"Synced {len(src_accts)} account(s) ({total_saved} saved items, {total_pls} playlists) into {dst_acct['label']} without duplicates."
+            d["last"] = stamp()
             return
         if job == "cancel":
             d["incomplete"] = False

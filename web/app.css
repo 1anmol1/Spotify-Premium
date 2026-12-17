@@ -428,6 +428,25 @@ button:disabled { opacity: .55; cursor: wait; transform: none; }
   font-weight: 700; border-radius: 999px; background: #e2213433; color: #ff7a85;
   border: 1px solid #e2213488; vertical-align: middle;
 }
+.dup-badge.is-diff-user { background: #4a2d0a; color: #ffbe5c; border-color: #c2781a; }
+.dup-badge.is-sim { background: #26254a; color: #b7b3ff; border-color: #5b56a6; }
+.dup-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 10px 16px; background: #2d1a14; border-bottom: 1px solid #6b3626;
+  color: #ffd085; font-size: 12.5px; font-weight: 600;
+}
+.dup-banner .pill-btn { flex-shrink: 0; }
+.pool-list { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.pool-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.pool-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 10px; background: var(--card2); border: 1px solid var(--line); border-radius: 10px;
+}
+.pool-chk { margin: 0; flex: 1; min-width: 0; }
+.pool-chk .avatar { width: 28px; height: 28px; font-size: 12px; }
+.pool-chk span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pool-target-lbl { display: block; margin: 10px 0 8px; }
+.pool-remove { width: auto; flex-shrink: 0; }
 .track-row.is-dup { background: #29181b; }
 .empty-cell { text-align: center; color: var(--muted); padding: 16px 8px; }
 .mini-move, .mini-dedupe, .mini-play, .mini-queue {

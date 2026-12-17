@@ -254,6 +254,68 @@ def track_card(song, added_at=""):
     }
 
 
+_TAG_PARENS = re.compile(
+    r"\s*[\(\[](?:feat\.?|ft\.?|with|remaster(?:ed)?|slowed|reverb|sped\s*up|acoustic|live|radio\s*edit|version|from\s+[^\)\]]+|deluxe|explicit|clean)[^\)\]]*[\)\]]",
+    re.IGNORECASE,
+)
+_TAG_DASH = re.compile(
+    r"\s+-\s+(?:remaster(?:ed)?|slowed|reverb|sped\s*up|acoustic|live|radio\s*edit|instrumental|remix|lofi|lo-fi).*$",
+    re.IGNORECASE,
+)
+
+
+def _normalize_song_title(name):
+    raw = (name or "").strip()
+    cleaned = _TAG_DASH.sub("", _TAG_PARENS.sub("", raw))
+    cleaned = re.sub(r"[^a-z0-9]+", " ", cleaned.casefold()).strip()
+    return cleaned or raw.casefold()
+
+
+def annotate_playlist_tracks(rows):
+    """Annotate duplicate/similar songs and detect copies added by different users."""
+    entries = []
+    seen_uris, seen_exact, seen_sim = set(), set(), set()
+    sig_users = {}
+    sig_uri0 = {}
+    for row in rows or []:
+        card = track_card(entry(row), (row or {}).get("added_at", ""))
+        if not card:
+            continue
+        added_by = (((row or {}).get("added_by") or {}).get("id") or "").strip()
+        card["added_by"] = added_by
+        exact = (card["name"].casefold(), card["artist"].casefold())
+        sim = (_normalize_song_title(card["name"]), card["artist"].casefold())
+        is_exact_dup = (card["uri"] in seen_uris) or (exact in seen_exact)
+        is_sim_dup = (not is_exact_dup) and (sim in seen_sim)
+        card["duplicate"] = is_exact_dup or is_sim_dup
+        card["dup_kind"] = "exact" if is_exact_dup else ("similar" if is_sim_dup else "")
+        sig_uri0.setdefault(sim, card["uri"])
+        if added_by:
+            sig_users.setdefault(sim, set()).add(added_by)
+        seen_uris.add(card["uri"])
+        seen_exact.add(exact)
+        seen_sim.add(sim)
+        entries.append((card, sim))
+
+    cards = []
+    diff_users_all = set()
+    dup_count = 0
+    diff_user_dups = 0
+    for card, sim in entries:
+        users = sig_users.get(sim, set())
+        diff_list = sorted(users) if len(users) > 1 else []
+        card["diff_users"] = diff_list
+        if card["duplicate"]:
+            dup_count += 1
+            if diff_list:
+                diff_user_dups += 1
+                diff_users_all.update(diff_list)
+        elif diff_list:
+            diff_users_all.update(diff_list)
+        cards.append(card)
+    return cards, {"dup_count": dup_count, "diff_user_dups": diff_user_dups, "diff_user_names": sorted(diff_users_all)}
+
+
 def preview_library(api, profile, limit=50, playlist_items=25):
     """Fetch lightweight cover art, counts, and playlist tracks for dashboard display."""
     playlists = []
@@ -266,19 +328,12 @@ def preview_library(api, profile, limit=50, playlist_items=25):
         owner_id = owner.get("id", "")
         meta = p.get("items") or p.get("tracks") or {}
         pl_tracks = []
+        dup_summary = {"dup_count": 0, "diff_user_dups": 0, "diff_user_names": []}
         if loaded < playlist_items and owner_id != "spotify":
             loaded += 1
             try:
                 rows = api.call("GET", f"/playlists/{p['id']}/items?limit=25&additional_types=track,episode") or {}
-                seen_uris, seen_keys = set(), set()
-                for row in rows.get("items") or []:
-                    card = track_card(entry(row), row.get("added_at", ""))
-                    if card:
-                        sig = (card["name"].casefold(), card["artist"].casefold())
-                        card["duplicate"] = (card["uri"] in seen_uris) or (sig in seen_keys)
-                        seen_uris.add(card["uri"])
-                        seen_keys.add(sig)
-                        pl_tracks.append(card)
+                pl_tracks, dup_summary = annotate_playlist_tracks(rows.get("items") or [])
             except Exception:
                 pass
         playlists.append({
@@ -290,6 +345,9 @@ def preview_library(api, profile, limit=50, playlist_items=25):
             "owner_name": (owner.get("display_name") or owner_id or "Spotify")[:40],
             "count": meta.get("total") if isinstance(meta, dict) else len(pl_tracks),
             "tracks": pl_tracks,
+            "dup_count": dup_summary["dup_count"],
+            "diff_user_dups": dup_summary["diff_user_dups"],
+            "diff_user_names": dup_summary["diff_user_names"],
         })
     tracks = []
     res_t = api.call("GET", f"/me/tracks?limit={limit}") or {}
@@ -546,8 +604,48 @@ def classify_from_public_playlists(api, song_name, artist_names):
     return scores.most_common(1)[0][0] if scores else ""
 
 
+def remove_all_duplicates(api, profile, pid):
+    """Remove all exact and normalized similar duplicate songs from an owned playlist in one pass."""
+    target = api.call("GET", f"/playlists/{pid}?fields=id,name,owner(id)")
+    if (target.get("owner") or {}).get("id") != profile["id"]:
+        raise StopSync("You can only remove duplicates from playlists you own.")
+    rows = list(playlist_rows(api, pid))
+    seen_uris, seen_exact, seen_sim = set(), set(), set()
+    kept_first_pos = {}
+    dup_uris = []
+    removed_count = 0
+    for idx, row in enumerate(rows):
+        card = track_card(entry(row))
+        if not card:
+            continue
+        uri = card["uri"]
+        exact = (card["name"].casefold(), card["artist"].casefold())
+        sim = (_normalize_song_title(card["name"]), card["artist"].casefold())
+        if uri in seen_uris or exact in seen_exact or sim in seen_sim:
+            removed_count += 1
+            if uri not in dup_uris:
+                dup_uris.append(uri)
+        else:
+            seen_uris.add(uri)
+            seen_exact.add(exact)
+            seen_sim.add(sim)
+            kept_first_pos[uri] = idx
+    if not dup_uris:
+        return {"removed": 0, "message": "No duplicate or similar songs found in this playlist."}
+    for group in batches(dup_uris, 100):
+        api.call("DELETE", f"/playlists/{pid}/items", {"items": [{"uri": u} for u in group]})
+    # Re-insert one kept copy for any URI that had exact repeated occurrences
+    restore = sorted([(kept_first_pos[u], u) for u in dup_uris if u in kept_first_pos])
+    for pos, u in restore:
+        api.call("POST", f"/playlists/{pid}/items", {"uris": [u], "position": pos})
+    return {"removed": removed_count,
+            "message": f"Removed {removed_count} duplicate or similar songs from '{target.get('name', 'playlist')}'."}
+
+
 def remove_duplicate_from_playlist(api, profile, pid, uri):
-    """Remove one duplicate occurrence of a song from an owned playlist."""
+    """Remove one duplicate occurrence (or all with uri='__all__') from an owned playlist."""
+    if uri == "__all__":
+        return remove_all_duplicates(api, profile, pid)
     if not item_uri({"uri": uri}, ["track", "episode"]):
         raise StopSync("Invalid track URI.")
     target = api.call("GET", f"/playlists/{pid}?fields=id,name,owner(id)")
@@ -770,25 +868,19 @@ def sync_genres(api, profile, state, commit, progress=None, live=None):
 
     if progress:
         progress(50, "Checking managed playlists…")
-    old_pl_tracks = {pl.get("id"): pl.get("tracks", []) for pl in (state.get("preview") or {}).get("playlists") or []}
+    old_pls = {pl.get("id"): pl for pl in (state.get("preview") or {}).get("playlists") or []}
     preview_pls = []
     for p in all_playlists[:50]:
         pl_id = p["id"]
         owner_obj = p.get("owner") or {}
         owner_id = owner_obj.get("id", "")
-        cached_tr = old_pl_tracks.get(pl_id) or []
+        old_pl = old_pls.get(pl_id) or {}
+        cached_tr = old_pl.get("tracks") or []
+        dup_sum = {"dup_count": old_pl.get("dup_count", 0), "diff_user_dups": old_pl.get("diff_user_dups", 0), "diff_user_names": old_pl.get("diff_user_names") or []}
         if not cached_tr and owner_id != "spotify" and not (p.get("description") or "").startswith(prefix):
             try:
                 rows = api.call("GET", f"/playlists/{pl_id}/items?limit=25&additional_types=track,episode") or {}
-                seen_u, seen_k = set(), set()
-                for r in rows.get("items") or []:
-                    c = track_card(entry(r), r.get("added_at", ""))
-                    if c:
-                        sig = (c["name"].casefold(), c["artist"].casefold())
-                        c["duplicate"] = (c["uri"] in seen_u) or (sig in seen_k)
-                        seen_u.add(c["uri"])
-                        seen_k.add(sig)
-                        cached_tr.append(c)
+                cached_tr, dup_sum = annotate_playlist_tracks(rows.get("items") or [])
             except Exception:
                 pass
         preview_pls.append({
@@ -801,6 +893,9 @@ def sync_genres(api, profile, state, commit, progress=None, live=None):
             "count": ((p.get("items") or p.get("tracks") or {}).get("total")
                       if isinstance(p.get("items") or p.get("tracks"), dict) else len(cached_tr)),
             "tracks": cached_tr,
+            "dup_count": dup_sum["dup_count"],
+            "diff_user_dups": dup_sum["diff_user_dups"],
+            "diff_user_names": dup_sum["diff_user_names"],
         })
     state["preview"] = {
         "playlists": preview_pls,

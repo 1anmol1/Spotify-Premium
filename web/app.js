@@ -189,6 +189,24 @@ function openPlaylistInCenter(row) {
   }
   const csSort = document.querySelector("#cs-sort");
   if (csSort) csSort.value = "default";
+  const dupBanner = document.querySelector("#cs-dup-banner");
+  const dupMsg = document.querySelector("#cs-dup-msg");
+  const dupAllBtn = document.querySelector("#cs-dedupe-all");
+  const dupCount = Number(row.dataset.dupCount || 0);
+  const diffUsers = (row.dataset.diffUsers || "").trim();
+  if (dupBanner && dupMsg && dupAllBtn) {
+    if (dupCount > 0) {
+      dupMsg.textContent = diffUsers
+        ? `⚠ Same or similar song added by multiple users (${diffUsers}) — ${dupCount} duplicate/similar song(s) found.`
+        : `⚠ ${dupCount} duplicate or similar song(s) found in this playlist.`;
+      dupAllBtn.hidden = !(owned && pid && pid !== "__liked__");
+      dupAllBtn.dataset.dedupeSide = side;
+      dupAllBtn.dataset.dedupePid = pid;
+      dupBanner.hidden = false;
+    } else {
+      dupBanner.hidden = true;
+    }
+  }
   csTableHost.innerHTML = table.innerHTML;
   bindInteractiveRows(csTableHost);
 }
@@ -871,3 +889,34 @@ if (sdQueueBtn) {
     if (activeSongCtx && activeSongCtx.id) sendPlayerCmd(activeSongCtx.side, "queue", { uri: activeSongCtx.id });
   });
 }
+
+const csDedupeAll = document.querySelector("#cs-dedupe-all");
+if (csDedupeAll) {
+  csDedupeAll.addEventListener("click", () => {
+    if (!dedupeForm || !navigator.onLine) return;
+    dedupeForm.querySelector('[name="side"]').value = csDedupeAll.dataset.dedupeSide || "active";
+    dedupeForm.querySelector('[name="pid"]').value = csDedupeAll.dataset.dedupePid || "";
+    dedupeForm.querySelector('[name="uri"]').value = "__all__";
+    sessionStorage.setItem("mixport_scroll", String(window.scrollY));
+    dedupeForm.requestSubmit ? dedupeForm.requestSubmit() : dedupeForm.submit();
+  });
+}
+
+const poolSelAll = document.querySelector("#pool-select-all");
+if (poolSelAll) {
+  poolSelAll.addEventListener("click", () => {
+    const boxes = Array.from(document.querySelectorAll('#multi-sync-form input[name="sources"]'));
+    const allChecked = boxes.length > 0 && boxes.every(b => b.checked);
+    boxes.forEach(b => { b.checked = !allChecked; });
+    poolSelAll.textContent = allChecked ? "Select all" : "Clear all";
+  });
+}
+const poolRemoveForm = document.querySelector("#pool-remove-form");
+document.querySelectorAll(".pool-remove").forEach(btn => {
+  btn.addEventListener("click", () => {
+    if (!poolRemoveForm || !navigator.onLine) return;
+    poolRemoveForm.querySelector('[name="id"]').value = btn.dataset.removeId || "";
+    sessionStorage.setItem("mixport_scroll", String(window.scrollY));
+    poolRemoveForm.requestSubmit ? poolRemoveForm.requestSubmit() : poolRemoveForm.submit();
+  });
+});

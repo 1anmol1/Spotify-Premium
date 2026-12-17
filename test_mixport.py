@@ -527,6 +527,72 @@ class Tests(unittest.TestCase):
             self.assertIn("PBKDF2-HMAC-SHA256", privacy.text)
             self.assertIn("Fernet", privacy.text)
 
+    def test_multi_account_sync_diff_user_warning_and_batch_dedupe(self):
+        # 1. Connect third account to multi-account pool without displacing active/next
+        self.connect("target")
+        self.third.items.update([track("extra1"), track("a")])
+        self.third.add("thirdlist", [track("extra2")], 1)
+        self.h.perform("connect", {"id": "third", "client": self.client, "label": "third", "token": "fake-token-third", "mode": "pool"})
+        self.h.publish()
+        self.assertEqual(self.h.data["active"]["id"], "source")
+        self.assertEqual(self.h.data["next"]["id"], "target")
+        self.assertEqual(len(self.h.view["pool"]), 3)
+
+        # Multi-account -> single destination sync merges all selected sources cleanly
+        self.h.perform("multi_sync", {"sources": ["source", "third"], "target": "target"})
+        self.assertIn(track("a"), self.new.items)
+        self.assertIn(track("extra1"), self.new.items)
+        self.assertTrue(any(p["name"] == "thirdlist" for p in self.new.playlists.values()))
+
+        # 2. Multi-user duplicate warning & one-click batch removal of exact + similar duplicates
+        rows = [
+            {"added_by": {"id": "userA"}, "added_at": "2026-12-17", "item": {"uri": track("x1"), "name": "Morni", "artists": [{"name": "Badshah"}]}},
+            {"added_by": {"id": "userB"}, "added_at": "2026-12-17", "item": {"uri": track("x1"), "name": "Morni", "artists": [{"name": "Badshah"}]}},
+            {"added_by": {"id": "userB"}, "added_at": "2026-12-17", "item": {"uri": track("x2"), "name": "Morni (Slowed)", "artists": [{"name": "Badshah"}]}},
+            {"added_by": {"id": "userA"}, "added_at": "2026-12-17", "item": {"uri": track("x3"), "name": "Unique Track", "artists": [{"name": "Artist Z"}]}},
+        ]
+        cards, summary = s.annotate_playlist_tracks(rows)
+        self.assertEqual(summary["dup_count"], 2)
+        self.assertEqual(summary["diff_user_dups"], 2)
+        self.assertEqual(summary["diff_user_names"], ["userA", "userB"])
+        self.assertTrue(cards[1]["duplicate"] and cards[1]["diff_users"] == ["userA", "userB"])
+        self.assertTrue(cards[2]["duplicate"] and cards[2]["dup_kind"] == "similar")
+        self.assertFalse(cards[3]["duplicate"])
+
+        # Put repeated & similar songs in old's owned playlist and remove all in one call (uri='__all__')
+        self.old.add("duplist", [track("b"), track("b"), track("c")], 1)
+        orig_call = self.old.call
+        def custom_items_call(m, url, body=None):
+            if m == "GET" and urlsplit(url).path == "/playlists/duplist/items":
+                return {
+                    "items": [
+                        {"added_by": {"id": "userA"}, "item": {"uri": track("b"), "name": "Morni", "artists": [{"name": "Badshah"}]}},
+                        {"added_by": {"id": "userB"}, "item": {"uri": track("b"), "name": "Morni", "artists": [{"name": "Badshah"}]}},
+                        {"added_by": {"id": "userB"}, "item": {"uri": track("c"), "name": "Morni (Slowed)", "artists": [{"name": "Badshah"}]}},
+                        {"added_by": {"id": "userA"}, "item": {"uri": track("d"), "name": "Other Song", "artists": [{"name": "Singer"}]}},
+                    ],
+                    "next": None,
+                }
+            return orig_call(m, url, body)
+        self.old.call = custom_items_call
+        res = s.remove_duplicate_from_playlist(self.old, self.old.profile, "duplist", "__all__")
+        self.assertEqual(res["removed"], 2)
+        self.assertIn(track("b"), self.old.playlists["duplist"]["songs"])
+        self.assertNotIn(track("c"), self.old.playlists["duplist"]["songs"])
+
+        # UI check for diff-user warning & multi-account sync panel
+        base = "https://example.test"
+        website = app.build(self.client, base, self.passwd, self.key, self.root)
+        website.state.hub.data = self.h.data
+        website.state.hub.open = self.h.open
+        website.state.hub.publish()
+        with TestClient(website, base_url=base, headers={"Origin": base}) as c:
+            home = c.post("/login", data={"password": self.passwd})
+            self.assertIn("multi-sync-form", home.text)
+            self.assertIn("cs-dup-banner", home.text)
+            self.assertIn("cs-dedupe-all", home.text)
+            self.assertIn("pool-select-all", home.text)
+
 
 if __name__=="__main__":
     unittest.main()
