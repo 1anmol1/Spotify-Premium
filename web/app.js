@@ -392,8 +392,8 @@ function openPlaylistInCenter(row) {
   if (dupBanner && dupMsg && dupAllBtn) {
     if (dupCount > 0) {
       dupMsg.textContent = diffUsers
-        ? `⚠ Same or similar song added by multiple users (${diffUsers}) — ${dupCount} duplicate/similar song(s) found.`
-        : `⚠ ${dupCount} duplicate or similar song(s) found in this playlist.`;
+        ? `⚠ Same song added by multiple users (${diffUsers}) — ${dupCount} duplicate song(s) found.`
+        : `⚠ ${dupCount} duplicate song(s) found in this playlist.`;
       dupAllBtn.hidden = !(owned && pid && pid !== "__liked__");
       dupAllBtn.dataset.dedupeSide = side;
       dupAllBtn.dataset.dedupePid = pid;

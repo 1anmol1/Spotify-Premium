@@ -274,11 +274,10 @@ def _normalize_song_title(name):
 
 
 def annotate_playlist_tracks(rows):
-    """Annotate duplicate/similar songs and detect copies added by different users."""
+    """Annotate exact duplicate songs and detect identical copies added by different users."""
     entries = []
-    seen_uris, seen_exact, seen_sim = set(), set(), set()
+    seen_uris, seen_exact = set(), set()
     sig_users = {}
-    sig_uri0 = {}
     for row in rows or []:
         card = track_card(entry(row), (row or {}).get("added_at", ""))
         if not card:
@@ -286,25 +285,21 @@ def annotate_playlist_tracks(rows):
         added_by = (((row or {}).get("added_by") or {}).get("id") or "").strip()
         card["added_by"] = added_by
         exact = (card["name"].casefold(), card["artist"].casefold())
-        sim = (_normalize_song_title(card["name"]), card["artist"].casefold())
         is_exact_dup = (card["uri"] in seen_uris) or (exact in seen_exact)
-        is_sim_dup = (not is_exact_dup) and (sim in seen_sim)
-        card["duplicate"] = is_exact_dup or is_sim_dup
-        card["dup_kind"] = "exact" if is_exact_dup else ("similar" if is_sim_dup else "")
-        sig_uri0.setdefault(sim, card["uri"])
+        card["duplicate"] = is_exact_dup
+        card["dup_kind"] = "exact" if is_exact_dup else ""
         if added_by:
-            sig_users.setdefault(sim, set()).add(added_by)
+            sig_users.setdefault(exact, set()).add(added_by)
         seen_uris.add(card["uri"])
         seen_exact.add(exact)
-        seen_sim.add(sim)
-        entries.append((card, sim))
+        entries.append((card, exact))
 
     cards = []
     diff_users_all = set()
     dup_count = 0
     diff_user_dups = 0
-    for card, sim in entries:
-        users = sig_users.get(sim, set())
+    for card, exact in entries:
+        users = sig_users.get(exact, set())
         diff_list = sorted(users) if len(users) > 1 else []
         card["diff_users"] = diff_list
         if card["duplicate"]:
@@ -607,12 +602,12 @@ def classify_from_public_playlists(api, song_name, artist_names):
 
 
 def remove_all_duplicates(api, profile, pid):
-    """Remove all exact and normalized similar duplicate songs from an owned playlist in one pass."""
+    """Remove all exact duplicate songs from an owned playlist in one pass."""
     target = api.call("GET", f"/playlists/{pid}?fields=id,name,owner(id)")
     if (target.get("owner") or {}).get("id") != profile["id"]:
         raise StopSync("You can only remove duplicates from playlists you own.")
     rows = list(playlist_rows(api, pid))
-    seen_uris, seen_exact, seen_sim = set(), set(), set()
+    seen_uris, seen_exact = set(), set()
     kept_first_pos = {}
     dup_uris = []
     removed_count = 0
@@ -622,18 +617,16 @@ def remove_all_duplicates(api, profile, pid):
             continue
         uri = card["uri"]
         exact = (card["name"].casefold(), card["artist"].casefold())
-        sim = (_normalize_song_title(card["name"]), card["artist"].casefold())
-        if uri in seen_uris or exact in seen_exact or sim in seen_sim:
+        if uri in seen_uris or exact in seen_exact:
             removed_count += 1
             if uri not in dup_uris:
                 dup_uris.append(uri)
         else:
             seen_uris.add(uri)
             seen_exact.add(exact)
-            seen_sim.add(sim)
             kept_first_pos[uri] = idx
     if not dup_uris:
-        return {"removed": 0, "message": "No duplicate or similar songs found in this playlist."}
+        return {"removed": 0, "message": "No duplicate songs found in this playlist."}
     for group in batches(dup_uris, 100):
         api.call("DELETE", f"/playlists/{pid}/items", {"items": [{"uri": u} for u in group]})
     # Re-insert one kept copy for any URI that had exact repeated occurrences
@@ -641,7 +634,7 @@ def remove_all_duplicates(api, profile, pid):
     for pos, u in restore:
         api.call("POST", f"/playlists/{pid}/items", {"uris": [u], "position": pos})
     return {"removed": removed_count,
-            "message": f"Removed {removed_count} duplicate or similar songs from '{target.get('name', 'playlist')}'."}
+            "message": f"Removed {removed_count} duplicate song(s) from '{target.get('name', 'playlist')}'."}
 
 
 def remove_duplicate_from_playlist(api, profile, pid, uri):
@@ -1437,8 +1430,8 @@ def build_library_audit(active_state, dest_state=None):
                 "severity": "issue" if diff_users else "cleanup",
                 "side": side_key,
                 "pid": p["id"],
-                "title": f"Remove {dup_cnt} duplicate/similar song(s) in '{p.get('name', 'Playlist')}' ({side_label})",
-                "detail": who + "Keeps one copy of each exact or similar song and removes extras cleanly.",
+                "title": f"Remove {dup_cnt} duplicate song(s) in '{p.get('name', 'Playlist')}' ({side_label})",
+                "detail": who + "Keeps one copy of each exact duplicate song and removes extras cleanly.",
                 "examples": dup_tracks[:4],
             })
 

@@ -556,7 +556,7 @@ class Tests(unittest.TestCase):
         self.assertIn(track("extra1"), self.new.items)
         self.assertTrue(any(p["name"] == "thirdlist" for p in self.new.playlists.values()))
 
-        # 2. Multi-user duplicate warning & one-click batch removal of exact + similar duplicates
+        # 2. Multi-user duplicate warning & one-click batch removal of exact duplicates ONLY (similar versions untouched)
         rows = [
             {"added_by": {"id": "userA"}, "added_at": "2026-12-17", "item": {"uri": track("x1"), "name": "Morni", "artists": [{"name": "Badshah"}]}},
             {"added_by": {"id": "userB"}, "added_at": "2026-12-17", "item": {"uri": track("x1"), "name": "Morni", "artists": [{"name": "Badshah"}]}},
@@ -564,14 +564,14 @@ class Tests(unittest.TestCase):
             {"added_by": {"id": "userA"}, "added_at": "2026-12-17", "item": {"uri": track("x3"), "name": "Unique Track", "artists": [{"name": "Artist Z"}]}},
         ]
         cards, summary = s.annotate_playlist_tracks(rows)
-        self.assertEqual(summary["dup_count"], 2)
-        self.assertEqual(summary["diff_user_dups"], 2)
+        self.assertEqual(summary["dup_count"], 1)
+        self.assertEqual(summary["diff_user_dups"], 1)
         self.assertEqual(summary["diff_user_names"], ["userA", "userB"])
         self.assertTrue(cards[1]["duplicate"] and cards[1]["diff_users"] == ["userA", "userB"])
-        self.assertTrue(cards[2]["duplicate"] and cards[2]["dup_kind"] == "similar")
+        self.assertFalse(cards[2]["duplicate"])
         self.assertFalse(cards[3]["duplicate"])
 
-        # Put repeated & similar songs in old's owned playlist and remove all in one call (uri='__all__')
+        # Put repeated & similar versions in old's owned playlist and remove only exact duplicates (uri='__all__')
         self.old.add("duplist", [track("b"), track("b"), track("c")], 1)
         orig_call = self.old.call
         def custom_items_call(m, url, body=None):
@@ -588,9 +588,9 @@ class Tests(unittest.TestCase):
             return orig_call(m, url, body)
         self.old.call = custom_items_call
         res = s.remove_duplicate_from_playlist(self.old, self.old.profile, "duplist", "__all__")
-        self.assertEqual(res["removed"], 2)
+        self.assertEqual(res["removed"], 1)
         self.assertIn(track("b"), self.old.playlists["duplist"]["songs"])
-        self.assertNotIn(track("c"), self.old.playlists["duplist"]["songs"])
+        self.assertIn(track("c"), self.old.playlists["duplist"]["songs"])
 
         # UI check for diff-user warning & multi-account sync panel
         base = "https://example.test"

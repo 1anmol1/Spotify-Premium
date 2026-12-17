@@ -123,13 +123,10 @@ def render_table(tracks, list_id, side, has_other, owned_pl=False):
         dur_ms = int(t.get("duration_ms") or 0)
         cover = esc(t.get("cover", ""))
         dup = bool(t.get("duplicate"))
-        dup_kind = t.get("dup_kind", "")
         diff_users = t.get("diff_users") or []
         if dup and diff_users:
             who = ", ".join(diff_users[:3]) + ("…" if len(diff_users) > 3 else "")
-            dup_badge = f'<span class="dup-badge is-diff-user" data-tip="Same or similar song added by different users: {esc(", ".join(diff_users))}">⚠ Diff users ({esc(who)})</span>'
-        elif dup and dup_kind == "similar":
-            dup_badge = '<span class="dup-badge is-sim" data-tip="Similar version of another song in this playlist">Similar</span>'
+            dup_badge = f'<span class="dup-badge is-diff-user" data-tip="Same song added by different users: {esc(", ".join(diff_users))}">⚠ Diff users ({esc(who)})</span>'
         elif dup:
             dup_badge = '<span class="dup-badge" data-tip="Duplicate song in playlist">Duplicate</span>'
         else:
@@ -382,7 +379,7 @@ def render_center_stage(v, csrf, has_both):
             f'<input id="cs-rename-input" name="name" maxlength="100" required placeholder="Playlist name"><button class="pill-btn">Save name</button></form></div>'
             f'<div id="cs-dup-banner" class="dup-banner" hidden>'
             f'<span id="cs-dup-msg"></span>'
-            f'<button type="button" id="cs-dedupe-all" class="pill-btn danger" data-tip="Remove all duplicate and similar songs from this playlist">✕ Remove all similar songs</button></div>'
+            f'<button type="button" id="cs-dedupe-all" class="pill-btn danger" data-tip="Remove all exact duplicate songs from this playlist">✕ Remove all duplicates</button></div>'
             f'<div id="cs-table-host">{render_table(liked, "__liked__", "active", has_both)}</div>'
             f'</div>'
             f'<div id="center-song-view" hidden>'
@@ -568,7 +565,7 @@ def dashboard_library(hub, nav):
         ) if audit_items else '<p class="note">Click <b>Scan library for suggestions</b> to review missing folders, genre sorts, duplicates, and cross-account moves.</p>'
         html += (
             '<details id="ai-audit-panel" class="acc-panel" open><summary><span class="sum-arrow">▾</span> Smart Library Advisor · Review &amp; Approve Changes</summary>'
-            '<p class="note">Reviews your playlists and likes for missing Generes folders, unsorted songs, duplicates/similar copies, and cross-account gaps. Nothing changes until you grant permission.</p>'
+            '<p class="note">Reviews your playlists and likes for missing Generes folders, unsorted songs, exact duplicate copies, and cross-account gaps. Nothing changes until you grant permission.</p>'
             + f("audit", "✨ Scan library for suggestions", kind="sub", attrs='data-tip="Analyze library structure and prepare suggestions for your review"')
             + audit_form + '</details>'
         )
@@ -898,11 +895,11 @@ def dashboard_about(nav=None):
 <div class="about-shot">
   <div class="shot-cap">Screen 4 · AI Library Advisor, Multi-User Warnings &amp; Multi-Account Sync</div>
   <div class="mock-stack">
-    <div class="mock-warn">⚠ Diff users (userA, userB) · Morni &amp; Morni (Slowed) → [✕ Remove all similar songs]</div>
+    <div class="mock-warn">⚠ Diff users (userA, userB) · Morni (duplicate) → [✕ Remove all duplicates]</div>
     <div class="mock-card">
       <div class="mock-tag">LIBRARY ADVISOR</div>
       <div class="mock-row">[✓] Grant permission to organize 12 songs into Generes</div>
-      <div class="mock-row">[✓] Remove 3 duplicate/similar tracks in Gym Mix</div>
+      <div class="mock-row">[✓] Remove 3 duplicate tracks in Gym Mix</div>
       <div class="mock-pill">Apply checked · or · Do all together</div>
     </div>
     <p class="note">Also consolidate 2+ source accounts into one destination account and monitor live API/tier health on the Admin page.</p>
