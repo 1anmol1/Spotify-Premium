@@ -46,11 +46,18 @@ if (savedScroll !== null) {
   window.scrollTo(0, parseInt(savedScroll, 10) || 0);
 }
 document.addEventListener("submit", event => {
-  if (!navigator.onLine) event.preventDefault();
-  else {
-    sessionStorage.setItem("mixport_scroll", String(window.scrollY));
-    if (event.submitter) event.submitter.disabled = true;
+  if (!navigator.onLine) {
+    event.preventDefault();
+    return;
   }
+  const f = event.target;
+  if (f && ((f.classList && f.classList.contains("js-async-form")) || f.querySelector("button.js-async-form")) && document.querySelector("#spotify-shell")) {
+    event.preventDefault();
+    enqueueFormAction(f);
+    return;
+  }
+  sessionStorage.setItem("mixport_scroll", String(window.scrollY));
+  if (event.submitter) event.submitter.disabled = true;
 });
 
 const HEART_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" fill="currentColor"/></svg>';
@@ -60,24 +67,155 @@ function escHtml(s) {
   return String(s || "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 }
 
-if (document.querySelector("#busy")) {
-  const fill = document.querySelector(".progress-track");
-  const phase = document.querySelector("#phase");
-  const pct = document.querySelector("#pct");
-  const statusEl = document.querySelector('[role="status"]');
-  const liveFeed = document.querySelector("#live-feed");
-  const timer = setInterval(async () => {
-    if (!navigator.onLine || document.visibilityState !== "visible") return;
+const bgDock = document.querySelector("#bg-queue-dock");
+let bgLastSeq = bgDock ? Number(bgDock.dataset.seq || 0) : 0;
+let bgPollTimer = null;
+
+function clearXferOverlays() {
+  document.querySelectorAll(".pl-group.is-transferring, .pl-group.is-queued").forEach(g => {
+    g.classList.remove("is-transferring", "is-queued");
+    const ov = g.querySelector(":scope > .pl-xfer-overlay");
+    if (ov) ov.remove();
+  });
+  document.querySelectorAll("tr.track-row.is-transferring").forEach(r => r.classList.remove("is-transferring"));
+}
+
+function applyCardOverlay(q) {
+  if (!q || (q.status !== "queued" && q.status !== "running")) return;
+  const pct = q.status === "running" ? Math.max(8, Number(q.pct) || 12) : 0;
+  const labelTxt = q.status === "running" ? `Transferring ${pct}%` : "Queued…";
+  const ids = [q.item_id, q.target].filter(x => x && x !== "__liked__");
+  ids.forEach(id => {
+    document.querySelectorAll(`.pl-group[data-group="${CSS.escape(id)}"]`).forEach(g => {
+      g.classList.toggle("is-transferring", q.status === "running");
+      g.classList.toggle("is-queued", q.status === "queued");
+      let ov = g.querySelector(":scope > .pl-xfer-overlay");
+      if (!ov) {
+        ov = document.createElement("div");
+        ov.className = "pl-xfer-overlay";
+        ov.innerHTML = '<div class="pl-xfer-fill"></div><div class="pl-xfer-hud"><span class="pl-xfer-txt"></span>' +
+          `<button type="button" class="pill-btn sub bg-undo-btn" data-job-id="${escHtml(q.id)}" data-tip="Undo / Cancel">↶ Undo</button></div>`;
+        g.appendChild(ov);
+      }
+      const fill = ov.querySelector(".pl-xfer-fill");
+      const txt = ov.querySelector(".pl-xfer-txt");
+      const btn = ov.querySelector(".bg-undo-btn");
+      if (fill) fill.style.width = `${pct}%`;
+      if (txt) txt.textContent = labelTxt;
+      if (btn) btn.dataset.jobId = q.id;
+    });
+    document.querySelectorAll(`tr.track-row[data-id="${CSS.escape(id)}"]`).forEach(tr => {
+      tr.classList.add("is-transferring");
+    });
+  });
+}
+
+function renderBgQueue(queue, statusText, busy) {
+  if (!bgDock) return;
+  const items = Array.isArray(queue) ? queue : [];
+  bgDock.dataset.busy = busy ? "1" : "0";
+  bgDock.hidden = !(busy || items.length || (statusText && statusText !== "Ready"));
+  const stEl = document.querySelector("#bg-status-txt");
+  if (stEl && statusText) stEl.textContent = statusText;
+  const listEl = document.querySelector("#bg-queue-list");
+  if (listEl) {
+    listEl.innerHTML = items.slice(-5).reverse().map(q => {
+      const st = q.status || "";
+      const pctTxt = st === "running" ? `${q.pct || 0}%` : (st === "queued" ? "Queued" : st.charAt(0).toUpperCase() + st.slice(1));
+      const undoHtml = (st === "queued" || q.undoable)
+        ? `<button type="button" class="pill-btn sub bg-undo-btn" data-job-id="${escHtml(q.id)}" data-tip="${st === "queued" ? "Cancel queued action" : "Undo this transfer"}">↶ Undo</button>`
+        : "";
+      return (
+        `<div class="bg-q-item st-${escHtml(st)}">` +
+        `<div class="bg-q-info"><strong>${escHtml(q.title || "Task")}</strong><small>${escHtml(q.message || q.phase || pctTxt)}</small></div>` +
+        `<div class="bg-q-act"><span class="bg-q-pct">${escHtml(pctTxt)}</span>${undoHtml}</div></div>`
+      );
+    }).join("");
+  }
+  clearXferOverlays();
+  items.forEach(applyCardOverlay);
+}
+
+async function refreshLibraryCanvases() {
+  if (!shell || !navigator.onLine) return;
+  const snapCanvasState = side => {
+    const c = shell.querySelector(`[data-canvas="${side}"]`);
+    if (!c) return null;
+    const plList = c.querySelector(".pl-list");
+    const search = c.querySelector(".canvas-search");
+    const openGroups = Array.from(c.querySelectorAll(".pl-group.is-open")).map(g => g.dataset.group).filter(Boolean);
+    const sel = c.querySelector(".pl-row.is-selected");
+    return {
+      scroll: plList ? plList.scrollTop : 0,
+      searchVal: search ? search.value : "",
+      openGroups,
+      selectedId: sel ? sel.dataset.toggle : "",
+    };
+  };
+  const prevActive = snapCanvasState("active");
+  const prevNext = snapCanvasState("next");
+  const selectedGlobal = document.querySelector(".pl-row.is-selected");
+  const selSide = selectedGlobal ? selectedGlobal.dataset.side : "";
+  const selGroup = selectedGlobal ? selectedGlobal.dataset.toggle : "";
+
+  try {
+    const res = await fetch("/library_fragment", { credentials: "same-origin", cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data.rev) {
+      document.querySelectorAll('input[name="revision"]').forEach(inp => { inp.value = data.rev; });
+    }
+    const swapPane = (side, htmlStr, saved) => {
+      const cur = shell.querySelector(`[data-canvas="${side}"]`);
+      if (!cur || !htmlStr) return;
+      const tmp = document.createElement("div");
+      tmp.innerHTML = htmlStr;
+      const nextEl = tmp.firstElementChild;
+      if (!nextEl) return;
+      cur.replaceWith(nextEl);
+      bindCanvasArea(nextEl);
+      if (saved) {
+        nextEl.querySelectorAll(".pl-group.is-open").forEach(g => {
+          if (!saved.openGroups.includes(g.dataset.group)) g.classList.remove("is-open");
+        });
+        saved.openGroups.forEach(gid => {
+          const g = nextEl.querySelector(`.pl-group[data-group="${CSS.escape(gid)}"]`);
+          if (g) {
+            g.classList.add("is-open");
+            const chev = g.querySelector(":scope > .pl-row .chev");
+            if (chev) { chev.textContent = "▾"; chev.setAttribute("aria-expanded", "true"); }
+          }
+        });
+        const srch = nextEl.querySelector(".canvas-search");
+        if (srch && saved.searchVal) {
+          srch.value = saved.searchVal;
+          srch.dispatchEvent(new Event("input"));
+        }
+        const plList = nextEl.querySelector(".pl-list");
+        if (plList) plList.scrollTop = saved.scroll || 0;
+      }
+    };
+    swapPane("active", data.active_html, prevActive);
+    swapPane("next", data.next_html, prevNext);
+    if (selSide && selGroup) {
+      const newSel = shell.querySelector(`.pl-row[data-side="${CSS.escape(selSide)}"][data-toggle="${CSS.escape(selGroup)}"]`);
+      if (newSel) openPlaylistInCenter(newSel);
+    }
+    renderBgQueue(data.queue, data.status, false);
+    if (typeof data.seq === "number") bgLastSeq = data.seq;
+  } catch (_) {}
+}
+
+function startBgPoller() {
+  if (bgPollTimer) return;
+  bgPollTimer = setInterval(async () => {
+    if (!navigator.onLine) return;
     try {
       const res = await fetch("/status", { credentials: "same-origin", cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json();
-      if (statusEl && data.status) statusEl.textContent = data.status;
-      if (data.progress) {
-        if (fill) fill.value = Number(data.progress.pct) || 0;
-        if (phase) phase.textContent = data.progress.phase || "Working…";
-        if (pct) pct.textContent = `${data.progress.pct || 0}%`;
-      }
+      renderBgQueue(data.queue, data.status, data.busy);
+      const liveFeed = document.querySelector("#live-feed");
       if (liveFeed && Array.isArray(data.live) && data.live.length) {
         liveFeed.innerHTML = data.live.slice().reverse().map(item =>
           `<div class="feed-item">${item.cover ? `<img class="tcover" src="${escHtml(item.cover)}" alt="">` : '<span class="tcover fallback">♪</span>'}` +
@@ -85,14 +223,71 @@ if (document.querySelector("#busy")) {
           `<span class="genre-pill">${escHtml(item.genre)}</span></div>`
         ).join("");
       }
-      if (!data.busy && !document.querySelector("input:focus,textarea:focus,select:focus")) {
-        clearInterval(timer);
-        sessionStorage.setItem("mixport_scroll", String(window.scrollY));
-        window.location.replace(window.location.pathname);
+      if (typeof data.seq === "number" && data.seq > bgLastSeq) {
+        bgLastSeq = data.seq;
+        await refreshLibraryCanvases();
+      }
+      if (!data.busy) {
+        clearInterval(bgPollTimer);
+        bgPollTimer = null;
       }
     } catch (_) {}
-  }, 900);
+  }, 450);
 }
+if (document.querySelector("#busy")) startBgPoller();
+
+async function enqueueFormAction(formEl) {
+  if (!formEl || !navigator.onLine) return;
+  const action = formEl.getAttribute("action") || "";
+  const body = new URLSearchParams(new FormData(formEl));
+  try {
+    const res = await fetch(action, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", "X-Mixport-Async": "1" },
+      body,
+    });
+    if (res.ok) {
+      const data = await res.json();
+      renderBgQueue(data.queue, "Queued in background…", true);
+      startBgPoller();
+      if (action === "/create_playlist") {
+        const inp = formEl.querySelector('input[name="name"]');
+        if (inp) inp.value = "";
+      }
+    }
+  } catch (_) {}
+}
+
+async function undoJobAction(jobId) {
+  if (!jobId || !navigator.onLine) return;
+  const csrf = (bgDock && bgDock.dataset.csrf) || (document.querySelector('input[name="nonce"]') && document.querySelector('input[name="nonce"]').value) || "";
+  const body = new URLSearchParams({ nonce: csrf, job_id: jobId });
+  try {
+    const res = await fetch("/undo", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", "X-Mixport-Async": "1" },
+      body,
+    });
+    if (res.ok) {
+      const data = await res.json();
+      renderBgQueue(data.queue, data.message || "Reverting…", Boolean(data.queued_undo));
+      if (typeof data.seq === "number" && data.seq > bgLastSeq) {
+        bgLastSeq = data.seq;
+        await refreshLibraryCanvases();
+      }
+      if (data.queued_undo) startBgPoller();
+    }
+  } catch (_) {}
+}
+document.addEventListener("click", event => {
+  const undoBtn = event.target.closest(".bg-undo-btn");
+  if (undoBtn && undoBtn.dataset.jobId) {
+    event.stopPropagation();
+    undoJobAction(undoBtn.dataset.jobId);
+  }
+});
 
 // Sidebar Minimize / Maximize (Symmetrical Left & Right Spotify Rails)
 const shell = document.querySelector("#spotify-shell");
@@ -276,107 +471,66 @@ if (backPlBtn) {
   });
 }
 
-// Toggle + Create playlist box (expands collapsed rail automatically so input is visible)
-document.querySelectorAll(".toggle-create").forEach(btn => {
-  btn.addEventListener("click", () => {
-    const side = btn.dataset.side;
-    if (shell) {
-      const cls = side === "next" ? "is-collapsed-right" : "is-collapsed-left";
-      if (shell.classList.contains(cls)) {
-        shell.classList.remove(cls);
-        localStorage.setItem(side === "next" ? "mixport_right" : "mixport_left", "0");
-        const toggleBtn = document.querySelector(`#toggle-${side}`);
-        if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "true");
-      }
-    }
-    const box = document.querySelector(`[data-create-box="${side}"]`);
-    if (box) {
-      box.hidden = !box.hidden;
-      const inp = box.querySelector('input[name="name"]');
-      if (!box.hidden && inp) inp.focus();
-    }
-  });
-});
-
-// Expand / minimize songs inline + select playlist into Center Stage
-document.querySelectorAll(".pl-row[data-toggle]").forEach(row => {
-  row.addEventListener("click", event => {
-    if (event.target.closest(".mini-move")) return;
-    if (row.dataset.openCenter === "1" && window.innerWidth >= 1080) {
-      openPlaylistInCenter(row);
-      return;
-    }
-    const group = row.closest(".pl-group");
-    if (!group) return;
-    const open = group.classList.toggle("is-open");
-    const chev = row.querySelector(".chev");
-    if (chev) {
-      chev.textContent = open ? "▾" : "▸";
-      chev.setAttribute("aria-expanded", open ? "true" : "false");
-    }
-    if (row.dataset.openCenter === "1") openPlaylistInCenter(row);
-  });
-});
-
-// Sync minimize/maximize arrow in collapsible details panels
-document.querySelectorAll("details.acc-panel").forEach(det => {
-  det.addEventListener("toggle", () => {
-    const arrow = det.querySelector("summary .sum-arrow");
-    if (arrow) arrow.textContent = det.open ? "▾" : "▸";
-  });
-});
-
-// Client-side search per canvas
-document.querySelectorAll(".canvas-search").forEach(input => {
-  input.addEventListener("input", () => {
-    const q = input.value.trim().toLowerCase();
-    const canvas = document.querySelector(`[data-canvas="${input.dataset.side}"]`);
-    if (!canvas) return;
-    canvas.querySelectorAll(".pl-group").forEach(group => {
-      const row = group.querySelector(".pl-row");
-      const plMatch = !q || (row && row.dataset.search && row.dataset.search.includes(q));
-      let trackHits = 0;
-      group.querySelectorAll("tr.track-row[data-search]").forEach(tr => {
-        const hit = !q || tr.dataset.search.includes(q);
-        tr.hidden = !hit;
-        if (hit) trackHits++;
-      });
-      group.hidden = Boolean(q) && !plMatch && trackHits === 0;
-      if (q && trackHits > 0 && !group.classList.contains("is-open")) {
-        group.classList.add("is-open");
-        const chev = group.querySelector(".chev");
-        if (chev) chev.textContent = "▾";
-      }
-      if (q && !group.hidden) {
-        const parentFolder = group.parentElement && group.parentElement.closest(".folder-group");
-        if (parentFolder) {
-          parentFolder.hidden = false;
-          parentFolder.classList.add("is-open");
-          const fc = parentFolder.querySelector(":scope > .pl-row .chev");
-          if (fc) fc.textContent = "▾";
-        }
-      }
-    });
-  });
-});
-
-// Bidirectional Drag & Drop + Song Detail + Dedupe actions
+// Bidirectional Drag & Drop + Background Queue + Song Detail + Dedupe actions
 const moveForm = document.querySelector("#move-form");
 const dedupeForm = document.querySelector("#dedupe-form");
-function submitMove(srcSide, kind, id, targetPid, dstSide, srcList) {
+async function submitMove(srcSide, kind, id, targetPid, dstSide, srcList) {
   if (!moveForm || !navigator.onLine || !kind || !id) return;
   const targetSide = dstSide || (srcSide === "active" ? "next" : "active");
   const direction = (srcSide === targetSide)
     ? (srcSide === "next" ? "same_next" : "same_active")
     : (srcSide === "next" ? "reverse" : "forward");
-  moveForm.querySelector('[name="direction"]').value = direction;
-  moveForm.querySelector('[name="kind"]').value = kind;
-  moveForm.querySelector('[name="id"]').value = id;
-  const sl = moveForm.querySelector('[name="src_list"]');
-  if (sl) sl.value = srcList || "";
-  moveForm.querySelector('[name="target"]').value = targetPid || "__liked__";
-  sessionStorage.setItem("mixport_scroll", String(window.scrollY));
-  moveForm.requestSubmit ? moveForm.requestSubmit() : moveForm.submit();
+  const srcRow = document.querySelector(`.pl-row[data-side="${CSS.escape(srcSide)}"][data-id="${CSS.escape(id)}"], tr.track-row[data-side="${CSS.escape(srcSide)}"][data-id="${CSS.escape(id)}"]`);
+  const itemTitle = (srcRow && (srcRow.dataset.title || srcRow.dataset.name)) || (kind === "playlist" ? "Playlist" : "Track");
+  const already = Boolean(srcRow && srcRow.dataset.transferred === "1");
+  const csrf = (moveForm.querySelector('[name="nonce"]') && moveForm.querySelector('[name="nonce"]').value) || (bgDock && bgDock.dataset.csrf) || "";
+  const rev = (moveForm.querySelector('[name="revision"]') && moveForm.querySelector('[name="revision"]').value) || "";
+  const body = new URLSearchParams({
+    nonce: csrf,
+    revision: rev,
+    direction,
+    kind,
+    id,
+    src_list: srcList || "",
+    target: targetPid || "__liked__",
+    title: itemTitle,
+  });
+  try {
+    const res = await fetch("/move", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", "X-Mixport-Async": "1" },
+      body,
+    });
+    if (res.ok) {
+      const data = await res.json();
+      const note = already
+        ? `${itemTitle} already transferred — checking duplicates…`
+        : `Queued ${itemTitle}…`;
+      renderBgQueue(data.queue, note, true);
+      startBgPoller();
+    }
+  } catch (_) {}
+}
+
+async function submitDedupeAsync(side, pid, uri) {
+  if (!dedupeForm || !navigator.onLine) return;
+  const csrf = (dedupeForm.querySelector('[name="nonce"]') && dedupeForm.querySelector('[name="nonce"]').value) || (bgDock && bgDock.dataset.csrf) || "";
+  const rev = (dedupeForm.querySelector('[name="revision"]') && dedupeForm.querySelector('[name="revision"]').value) || "";
+  const body = new URLSearchParams({ nonce: csrf, revision: rev, side: side || "active", pid: pid || "", uri: uri || "" });
+  try {
+    const res = await fetch("/dedupe_playlist", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", "X-Mixport-Async": "1" },
+      body,
+    });
+    if (res.ok) {
+      const data = await res.json();
+      renderBgQueue(data.queue, "Queued duplicate cleanup…", true);
+      startBgPoller();
+    }
+  } catch (_) {}
 }
 
 let dragData = null;
@@ -431,39 +585,8 @@ function bindInteractiveRows(root) {
   root.querySelectorAll(".mini-dedupe").forEach(btn => {
     btn.addEventListener("click", event => {
       event.stopPropagation();
-      if (!dedupeForm || !navigator.onLine) return;
-      dedupeForm.querySelector('[name="side"]').value = btn.dataset.dedupeSide || "active";
-      dedupeForm.querySelector('[name="pid"]').value = btn.dataset.dedupePid || "";
-      dedupeForm.querySelector('[name="uri"]').value = btn.dataset.dedupeUri || "";
-      sessionStorage.setItem("mixport_scroll", String(window.scrollY));
-      dedupeForm.requestSubmit ? dedupeForm.requestSubmit() : dedupeForm.submit();
+      submitDedupeAsync(btn.dataset.dedupeSide || "active", btn.dataset.dedupePid || "", btn.dataset.dedupeUri || "");
     });
-  });
-}
-bindInteractiveRows(document);
-
-const sdMoveLiked = document.querySelector("#sd-move-liked");
-if (sdMoveLiked) {
-  sdMoveLiked.addEventListener("click", () => {
-    if (activeSongCtx) submitMove(activeSongCtx.side, "track", activeSongCtx.id, "__liked__");
-  });
-}
-const sdAddPl = document.querySelector("#sd-add-pl");
-if (sdAddPl) {
-  sdAddPl.addEventListener("click", () => {
-    const sel = document.querySelector("#sd-pl-select");
-    if (activeSongCtx && sel) submitMove(activeSongCtx.side, "track", activeSongCtx.id, sel.value || "__liked__", "active", activeSongCtx.listId);
-  });
-}
-const sdDedupe = document.querySelector("#sd-dedupe");
-if (sdDedupe) {
-  sdDedupe.addEventListener("click", () => {
-    if (!activeSongCtx || !dedupeForm || !navigator.onLine) return;
-    dedupeForm.querySelector('[name="side"]').value = activeSongCtx.side;
-    dedupeForm.querySelector('[name="pid"]').value = activeSongCtx.listId;
-    dedupeForm.querySelector('[name="uri"]').value = activeSongCtx.id;
-    sessionStorage.setItem("mixport_scroll", String(window.scrollY));
-    dedupeForm.requestSubmit ? dedupeForm.requestSubmit() : dedupeForm.submit();
   });
 }
 
@@ -477,23 +600,135 @@ const canDropOnZone = zone => {
     && zone.dataset.dropTarget !== dragData.listId
   );
 };
-document.querySelectorAll("[data-drop-side]").forEach(zone => {
-  zone.addEventListener("dragover", event => {
-    if (!canDropOnZone(zone)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    zone.classList.add("is-over");
+
+function bindDropZones(root) {
+  const zones = [];
+  if (root.matches && root.matches("[data-drop-side]")) zones.push(root);
+  root.querySelectorAll("[data-drop-side]").forEach(z => zones.push(z));
+  zones.forEach(zone => {
+    zone.addEventListener("dragover", event => {
+      if (!canDropOnZone(zone)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      zone.classList.add("is-over");
+    });
+    zone.addEventListener("dragleave", () => zone.classList.remove("is-over"));
+    zone.addEventListener("drop", event => {
+      if (!canDropOnZone(zone)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      zone.classList.remove("is-over");
+      const targetPid = dragData.kind === "track" ? (zone.dataset.dropTarget || "__liked__") : "";
+      submitMove(dragData.side, dragData.kind, dragData.id, targetPid, zone.dataset.dropSide, dragData.listId);
+    });
   });
-  zone.addEventListener("dragleave", () => zone.classList.remove("is-over"));
-  zone.addEventListener("drop", event => {
-    if (!canDropOnZone(zone)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    zone.classList.remove("is-over");
-    const targetPid = dragData.kind === "track" ? (zone.dataset.dropTarget || "__liked__") : "";
-    submitMove(dragData.side, dragData.kind, dragData.id, targetPid, zone.dataset.dropSide, dragData.listId);
+}
+
+function bindCanvasArea(root) {
+  if (!root) return;
+  bindRailToggle(root.querySelector("#toggle-active"), "is-collapsed-left", "mixport_left", "Old account");
+  bindRailToggle(root.querySelector("#toggle-next"), "is-collapsed-right", "mixport_right", "New account");
+  root.querySelectorAll(".toggle-create").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const side = btn.dataset.side;
+      if (shell) {
+        const cls = side === "next" ? "is-collapsed-right" : "is-collapsed-left";
+        if (shell.classList.contains(cls)) {
+          shell.classList.remove(cls);
+          localStorage.setItem(side === "next" ? "mixport_right" : "mixport_left", "0");
+          const toggleBtn = document.querySelector(`#toggle-${side}`);
+          if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "true");
+        }
+      }
+      const box = document.querySelector(`[data-create-box="${side}"]`);
+      if (box) {
+        box.hidden = !box.hidden;
+        const inp = box.querySelector('input[name="name"]');
+        if (!box.hidden && inp) inp.focus();
+      }
+    });
+  });
+  root.querySelectorAll(".pl-row[data-toggle]").forEach(row => {
+    row.addEventListener("click", event => {
+      if (event.target.closest(".mini-move")) return;
+      if (row.dataset.openCenter === "1" && window.innerWidth >= 1080) {
+        openPlaylistInCenter(row);
+        return;
+      }
+      const group = row.closest(".pl-group");
+      if (!group) return;
+      const open = group.classList.toggle("is-open");
+      const chev = row.querySelector(".chev");
+      if (chev) {
+        chev.textContent = open ? "▾" : "▸";
+        chev.setAttribute("aria-expanded", open ? "true" : "false");
+      }
+      if (row.dataset.openCenter === "1") openPlaylistInCenter(row);
+    });
+  });
+  root.querySelectorAll(".canvas-search").forEach(input => {
+    input.addEventListener("input", () => {
+      const q = input.value.trim().toLowerCase();
+      const canvas = document.querySelector(`[data-canvas="${input.dataset.side}"]`);
+      if (!canvas) return;
+      canvas.querySelectorAll(".pl-group").forEach(group => {
+        const row = group.querySelector(".pl-row");
+        const plMatch = !q || (row && row.dataset.search && row.dataset.search.includes(q));
+        let trackHits = 0;
+        group.querySelectorAll("tr.track-row[data-search]").forEach(tr => {
+          const hit = !q || tr.dataset.search.includes(q);
+          tr.hidden = !hit;
+          if (hit) trackHits++;
+        });
+        group.hidden = Boolean(q) && !plMatch && trackHits === 0;
+        if (q && trackHits > 0 && !group.classList.contains("is-open")) {
+          group.classList.add("is-open");
+          const chev = group.querySelector(".chev");
+          if (chev) chev.textContent = "▾";
+        }
+        if (q && !group.hidden) {
+          const parentFolder = group.parentElement && group.parentElement.closest(".folder-group");
+          if (parentFolder) {
+            parentFolder.hidden = false;
+            parentFolder.classList.add("is-open");
+            const fc = parentFolder.querySelector(":scope > .pl-row .chev");
+            if (fc) fc.textContent = "▾";
+          }
+        }
+      });
+    });
+  });
+  bindInteractiveRows(root);
+  bindDropZones(root);
+}
+bindCanvasArea(document);
+document.querySelectorAll("details.acc-panel").forEach(det => {
+  det.addEventListener("toggle", () => {
+    const arrow = det.querySelector("summary .sum-arrow");
+    if (arrow) arrow.textContent = det.open ? "▾" : "▸";
   });
 });
+
+const sdMoveLiked = document.querySelector("#sd-move-liked");
+if (sdMoveLiked) {
+  sdMoveLiked.addEventListener("click", () => {
+    if (activeSongCtx) submitMove(activeSongCtx.side, "track", activeSongCtx.id, "__liked__");
+  });
+}
+const sdAddPl = document.querySelector("#sd-add-pl");
+if (sdAddPl) {
+  sdAddPl.addEventListener("click", () => {
+    const sel = document.querySelector("#sd-pl-select");
+    if (activeSongCtx && sel) submitMove(activeSongCtx.side, "track", activeSongCtx.id, sel.value || "__liked__", activeSongCtx.side, activeSongCtx.listId);
+  });
+}
+const sdDedupe = document.querySelector("#sd-dedupe");
+if (sdDedupe) {
+  sdDedupe.addEventListener("click", () => {
+    if (!activeSongCtx) return;
+    submitDedupeAsync(activeSongCtx.side, activeSongCtx.listId, activeSongCtx.id);
+  });
+}
 
 // Two-step Spotify-style login enhancement (non-JS clients still see both fields)
 const loginForm = document.querySelector("#login-form");
@@ -1126,12 +1361,7 @@ if (sdQueueBtn) {
 const csDedupeAll = document.querySelector("#cs-dedupe-all");
 if (csDedupeAll) {
   csDedupeAll.addEventListener("click", () => {
-    if (!dedupeForm || !navigator.onLine) return;
-    dedupeForm.querySelector('[name="side"]').value = csDedupeAll.dataset.dedupeSide || "active";
-    dedupeForm.querySelector('[name="pid"]').value = csDedupeAll.dataset.dedupePid || "";
-    dedupeForm.querySelector('[name="uri"]').value = "__all__";
-    sessionStorage.setItem("mixport_scroll", String(window.scrollY));
-    dedupeForm.requestSubmit ? dedupeForm.requestSubmit() : dedupeForm.submit();
+    submitDedupeAsync(csDedupeAll.dataset.dedupeSide || "active", csDedupeAll.dataset.dedupePid || "", "__all__");
   });
 }
 

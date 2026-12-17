@@ -217,7 +217,9 @@ def identity(profile):
 
 
 def describe(profile):
-    return f"{profile.get('display_name') or 'Spotify user'} ({profile['id']})"
+    email = (profile.get("email") or "").strip()
+    name = (profile.get("display_name") or "").strip()
+    return email or name or "Spotify user"
 
 
 def cover_url(obj):
@@ -699,31 +701,51 @@ def rename_playlist(api, profile, pid, new_name):
     return clean
 
 
-def transfer_item(src_api, dst_api, dst_profile, kind, item_id, target_pid=None):
+def transfer_item(src_api, dst_api, dst_profile, kind, item_id, target_pid=None, progress=None):
     """Copy a single track or playlist without creating duplicate playlists or songs."""
     if kind == "track":
         uri = item_id if item_id.startswith("spotify:") else f"spotify:track:{item_id}"
         if not item_uri({"uri": uri}, ["track", "episode"]):
             raise StopSync("Unsupported item URI.")
+        if progress:
+            progress(30, "Checking destination library…")
         if not target_pid or target_pid == "__liked__":
             flags = dst_api.call("GET", "/me/library/contains?" + urlencode({"uris": uri}))
             if isinstance(flags, list) and flags and flags[0] is True:
-                return {"duplicate": True, "added": 0, "target": "__liked__", "message": "Already in Liked Songs — duplicate skipped."}
+                if progress:
+                    progress(100, "Already in Liked Songs")
+                return {"duplicate": True, "added": 0, "target": "__liked__", "created_new": False, "added_uris": [],
+                        "message": "Already in Liked Songs — duplicate skipped."}
+            if progress:
+                progress(65, "Saving track to Liked Songs…")
             dst_api.call("PUT", "/me/library?" + urlencode({"uris": uri}))
             verify = dst_api.call("GET", "/me/library/contains?" + urlencode({"uris": uri}))
             if not isinstance(verify, list) or not verify or verify[0] is not True:
                 raise StopSync("Could not verify saved track on destination.")
-            return {"duplicate": False, "added": 1, "target": "__liked__", "message": "Transferred song to Liked Songs."}
+            if progress:
+                progress(100, "Transferred track")
+            return {"duplicate": False, "added": 1, "target": "__liked__", "created_new": False, "added_uris": [uri],
+                    "message": "Transferred song to Liked Songs."}
         target = dst_api.call("GET", f"/playlists/{target_pid}?fields=id,name,owner(id)")
         if (target.get("owner") or {}).get("id") != dst_profile["id"]:
             raise StopSync("Select a playlist owned by the destination account.")
         current = [entry(row).get("uri") for row in playlist_rows(dst_api, target_pid)]
         if uri in current:
-            return {"duplicate": True, "added": 0, "target": target_pid, "message": f"Already in {target.get('name', 'playlist')} — duplicate skipped."}
+            if progress:
+                progress(100, "Already in playlist")
+            return {"duplicate": True, "added": 0, "target": target_pid, "created_new": False, "added_uris": [],
+                    "message": f"Already in {target.get('name', 'playlist')} — duplicate skipped."}
+        if progress:
+            progress(70, f"Adding track to {target.get('name', 'playlist')}…")
         dst_api.call("POST", f"/playlists/{target_pid}/items", {"uris": [uri]})
-        return {"duplicate": False, "added": 1, "target": target_pid, "message": f"Added song to {target.get('name', 'playlist')}."}
+        if progress:
+            progress(100, "Added track")
+        return {"duplicate": False, "added": 1, "target": target_pid, "created_new": False, "added_uris": [uri],
+                "message": f"Added song to {target.get('name', 'playlist')}."}
 
     if kind == "playlist":
+        if progress:
+            progress(15, "Reading source playlist…")
         src_pl = src_api.call("GET", f"/playlists/{item_id}?fields=id,name,description,owner(id)")
         src_name = (src_pl.get("name") or "Playlist").strip()[:100]
         src_uris = []
@@ -733,6 +755,8 @@ def transfer_item(src_api, dst_api, dst_profile, kind, item_id, target_pid=None)
             if uri and uri not in seen_src and not row.get("is_local"):
                 seen_src.add(uri)
                 src_uris.append(uri)
+        if progress:
+            progress(40, f"Loaded {len(src_uris)} songs from {src_name}…")
         norm = src_name.casefold()
         dests = [p for p in pages(dst_api, "/me/playlists?limit=50") if p and (p.get("owner") or {}).get("id") == dst_profile["id"]]
         match = next((p for p in dests if (p.get("name") or "").strip().casefold() == norm), None)
@@ -741,21 +765,64 @@ def transfer_item(src_api, dst_api, dst_profile, kind, item_id, target_pid=None)
             existing = set(entry(row).get("uri") for row in playlist_rows(dst_api, pid) if entry(row).get("uri"))
             missing = [u for u in src_uris if u not in existing]
             if not missing:
-                return {"duplicate": True, "added": 0, "pid": pid, "name": src_name,
-                        "message": f"Playlist '{src_name}' and all songs already exist — duplicates skipped."}
-            for group in batches(missing, 100):
+                if progress:
+                    progress(100, f"{src_name} already transferred")
+                return {"duplicate": True, "added": 0, "pid": pid, "name": src_name, "created_new": False, "added_uris": [],
+                        "message": f"Playlist '{src_name}' already transferred — duplicates skipped."}
+            chunks = list(batches(missing, 100))
+            for idx, group in enumerate(chunks, 1):
+                if progress:
+                    progress(55 + int(idx * 40 / max(len(chunks), 1)), f"Transferring {src_name} ({idx}/{len(chunks)})…")
                 dst_api.call("POST", f"/playlists/{pid}/items", {"uris": group})
-            return {"duplicate": False, "added": len(missing), "pid": pid, "name": src_name,
+            if progress:
+                progress(100, f"Merged {src_name}")
+            return {"duplicate": False, "added": len(missing), "pid": pid, "name": src_name, "created_new": False, "added_uris": missing,
                     "message": f"Merged {len(missing)} new songs into existing '{src_name}' (duplicates skipped)."}
+        if progress:
+            progress(55, f"Creating '{src_name}'…")
         created = dst_api.call("POST", "/me/playlists", {
             "name": src_name, "description": src_pl.get("description") or "", "public": False
         })
         pid = created["id"]
-        for group in batches(src_uris, 100):
+        chunks = list(batches(src_uris, 100))
+        for idx, group in enumerate(chunks, 1):
+            if progress:
+                progress(60 + int(idx * 35 / max(len(chunks), 1)), f"Transferring {src_name} ({idx}/{len(chunks)})…")
             dst_api.call("POST", f"/playlists/{pid}/items", {"uris": group})
-        return {"duplicate": False, "added": len(src_uris), "pid": pid, "name": src_name,
+        if progress:
+            progress(100, f"Transferred {src_name}")
+        return {"duplicate": False, "added": len(src_uris), "pid": pid, "name": src_name, "created_new": True, "added_uris": src_uris,
                 "message": f"Transferred playlist '{src_name}' ({len(src_uris)} songs)."}
     raise StopSync("Unsupported transfer item.")
+
+
+def undo_transfer(src_api, dst_api, undo_spec):
+    """Revert a completed track or playlist transfer on Spotify cleanly."""
+    kind = undo_spec.get("kind")
+    if kind == "track":
+        uri = undo_spec.get("uri", "")
+        target = undo_spec.get("target") or "__liked__"
+        if target == "__liked__" and undo_spec.get("added_uris"):
+            dst_api.call("DELETE", "/me/library?" + urlencode({"uris": uri}))
+        elif target != "__liked__" and undo_spec.get("added_uris"):
+            dst_api.call("DELETE", f"/playlists/{target}/items", {"items": [{"uri": uri}]})
+        restored_src = undo_spec.get("restored_src")
+        if restored_src and src_api is not None:
+            src_api.call("POST", f"/playlists/{restored_src}/items", {"uris": [uri]})
+        return "Undid song transfer."
+    if kind == "playlist":
+        pid = undo_spec.get("pid", "")
+        name = undo_spec.get("name", "playlist")
+        if undo_spec.get("created_new") and pid:
+            dst_api.call("DELETE", f"/playlists/{pid}/followers")
+            return f"Undid transfer and removed '{name}' from destination."
+        added_uris = undo_spec.get("added_uris") or []
+        if pid and added_uris:
+            for group in batches(added_uris, 100):
+                dst_api.call("DELETE", f"/playlists/{pid}/items", {"items": [{"uri": u} for u in group]})
+            return f"Undid {len(added_uris)} added song(s) in '{name}'."
+        return f"Nothing changed on Spotify to undo for '{name}'."
+    raise StopSync("Action cannot be undone.")
 
 
 def parse_rules(text):

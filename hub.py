@@ -61,10 +61,14 @@ class Hub:
         self.busy = False
         self.last_click = 0
         self.status = "Ready"
-        self.progress = {"pct": 0, "phase": "Idle", "done": 0, "total": 0}
+        self.progress = {"pct": 0, "phase": "Idle", "done": 0, "total": 0, "item_id": "", "target_id": "", "job_id": ""}
         self.live_feed = []
         self.errors = []
         self.health_report = {}
+        self.queue_items = []
+        self.cancelled_jobs = set()
+        self.undo_specs = {}
+        self.completed_seq = 0
         self.due = time.time() + 3600
         self.expire()
         self.publish()
@@ -78,8 +82,31 @@ class Hub:
         self.errors = []
         self.publish()
 
-    def step(self, pct, phase, done=0, total=0):
-        self.progress = {"pct": max(0, min(100, int(pct))), "phase": phase, "done": done, "total": total}
+    def step(self, pct, phase, done=0, total=0, item_id="", target_id="", job_id=""):
+        pct_i = max(0, min(100, int(pct)))
+        self.progress = {"pct": pct_i, "phase": phase, "done": done, "total": total,
+                         "item_id": item_id, "target_id": target_id, "job_id": job_id}
+        if job_id:
+            for q in self.queue_items:
+                if q["id"] == job_id:
+                    q["pct"] = pct_i
+                    q["phase"] = phase
+                    break
+
+    def _display_acct(self, a):
+        if not a:
+            return None
+        email = (a.get("email") or "").strip()
+        raw_lbl = (a.get("label") or "").strip()
+        aid = a.get("id") or ""
+        if email:
+            lbl = email
+        elif aid and raw_lbl.endswith(f"({aid})"):
+            lbl = raw_lbl[:-(len(aid) + 2)].strip() or "Spotify listener"
+        else:
+            lbl = raw_lbl or "Spotify listener"
+        tier = (a.get("tier") or "").strip()
+        return (lbl, a["client"][-6:], a.get("avatar", ""), email, tier)
 
     def push_live(self, item):
         self.live_feed = (self.live_feed + [item])[-14:]
@@ -113,11 +140,14 @@ class Hub:
         pool_map = {}
         for a in list(d.get("pool") or []) + [d.get("active"), d.get("next")]:
             if a and a.get("id"):
-                pool_map[a["id"]] = {"id": a["id"], "label": a["label"], "client": a["client"][-6:], "avatar": a.get("avatar", "")}
+                info = self._display_acct(a)
+                pool_map[a["id"]] = {"id": a["id"], "label": info[0], "client": info[1],
+                                     "avatar": info[2], "email": info[3], "tier": info[4]}
         view["pool"] = list(pool_map.values())
+        view["copies"] = dict(d.get("copies") or {})
+        view["rev_copies"] = dict(d.get("rev_copies") or {})
         for key in ("active", "next"):
-            a = d[key]
-            view[key] = (a["label"], a["client"][-6:], a.get("avatar", "")) if a else None
+            view[key] = self._display_acct(d[key])
         view["backup"] = stamp(d["snapshot"]["expires"]) if d["snapshot"] else ""
 
         view["rev"] = secrets.token_urlsafe(24)
@@ -164,6 +194,50 @@ class Hub:
             self.jobs.put((job, payload))
         return ""
 
+    def submit_queued(self, job, payload=None, title=""):
+        with self.lock:
+            if sp.GATE and sp.GATE.cancelled:
+                return ""
+            job_id = secrets.token_hex(5)
+            arg = dict(payload or {})
+            arg["_job_id"] = job_id
+            entry = {
+                "id": job_id,
+                "job": job,
+                "kind": arg.get("kind", ""),
+                "item_id": arg.get("id") or arg.get("pid") or arg.get("undo_id") or "",
+                "target": arg.get("target") or "",
+                "direction": arg.get("direction") or "",
+                "side": arg.get("side") or "",
+                "title": title or arg.get("title") or arg.get("name") or job.replace("_", " ").title(),
+                "status": "queued",
+                "pct": 0,
+                "phase": "Queued…",
+                "message": "Queued — waiting for current task",
+                "undoable": False,
+            }
+            self.queue_items = (self.queue_items + [entry])[-12:]
+            self.busy = True
+            self.jobs.put((job, arg))
+        return job_id
+
+    def cancel_or_undo(self, job_id):
+        with self.lock:
+            for q in self.queue_items:
+                if q["id"] == job_id and q["status"] == "queued":
+                    self.cancelled_jobs.add(job_id)
+                    q["status"] = "undone"
+                    q["pct"] = 0
+                    q["undoable"] = False
+                    q["phase"] = "Cancelled"
+                    q["message"] = "Cancelled queued item."
+                    self.completed_seq += 1
+                    return {"ok": True, "cancelled": True, "message": q["message"]}
+            if job_id not in self.undo_specs:
+                return {"ok": False, "message": "Nothing reversible left for this item."}
+        undo_jid = self.submit_queued("undo", {"undo_id": job_id}, title="Undo transfer")
+        return {"ok": bool(undo_jid), "queued_undo": True, "job_id": undo_jid, "message": "Queued undo…"}
+
     def run(self):
         while True:
             try:
@@ -175,11 +249,28 @@ class Hub:
                 continue
             if job == "stop":
                 return
+            job_id = arg.get("_job_id", "") if isinstance(arg, dict) else ""
+            if job_id and job_id in self.cancelled_jobs:
+                self.cancelled_jobs.discard(job_id)
+                with self.lock:
+                    self.busy = not self.jobs.empty()
+                continue
+            qitem = next((q for q in self.queue_items if q["id"] == job_id), None) if job_id else None
+            if qitem:
+                qitem["status"] = "running"
+                qitem["pct"] = 5
+                qitem["phase"] = "Starting…"
             try:
                 self.expire()
                 self.live_feed = []
-                self.step(5, "Starting…")
+                self.step(5, "Starting…", job_id=job_id)
                 self.perform(job, arg)
+                if qitem:
+                    qitem["status"] = "done"
+                    qitem["pct"] = 100
+                    qitem["phase"] = "Completed"
+                    qitem["message"] = self.status
+                    qitem["undoable"] = job_id in self.undo_specs
             except (sp.SignInNeeded, sp.StopSync, sp.ApiError) as error:
                 self.record_error(job, error)
                 if job in ("sync", "enable", "transfer", "recover"):
@@ -187,6 +278,12 @@ class Hub:
                     self.status = str(error) + " Automatic checks are off."
                 else:
                     self.status = str(error)
+                if qitem:
+                    qitem["status"] = "error"
+                    qitem["pct"] = 0
+                    qitem["phase"] = "Error"
+                    qitem["message"] = self.status
+                    qitem["undoable"] = False
             except Exception:
                 self.record_error(job, "Unexpected internal error during task execution.")
                 if job in ("sync", "enable", "transfer", "recover"):
@@ -194,6 +291,12 @@ class Hub:
                     self.status = "Check incomplete. Check connection, disk and API settings. Automatic checks are off."
                 else:
                     self.status = "Action could not be completed. Check settings and try again."
+                if qitem:
+                    qitem["status"] = "error"
+                    qitem["pct"] = 0
+                    qitem["phase"] = "Error"
+                    qitem["message"] = self.status
+                    qitem["undoable"] = False
             finally:
                 try:
                     if job != "erase":
@@ -203,6 +306,7 @@ class Hub:
                     self.status = "Storage error. Check persistent disk or database permissions before continuing."
                 self.due = time.time() + 3600
                 self.step(0, "Idle")
+                self.completed_seq += 1
                 with self.lock:
                     self.busy = not self.jobs.empty()
                 arg = None
@@ -243,6 +347,14 @@ class Hub:
         profile = api.call("GET", "/me")
         if profile["id"] != account["id"]:
             raise sp.StopSync("Unexpected listener. Authorize the intended Spotify account again.")
+        if isinstance(profile, dict):
+            email = (profile.get("email") or "").strip()
+            tier = (profile.get("product") or "").strip().capitalize()
+            if email:
+                account["email"] = email
+                account["label"] = email
+            if tier:
+                account["tier"] = tier
         return api, profile
 
     def perform(self, job, arg=None):
@@ -300,7 +412,7 @@ class Hub:
                 self.status = "User account not found."
             return
         if job == "connect":
-            rec = {k: v for k, v in arg.items() if k in ("id", "client", "label", "avatar", "token")}
+            rec = {k: v for k, v in arg.items() if k in ("id", "client", "label", "avatar", "email", "tier", "token")}
             pool = d.setdefault("pool", [])
             idx_p = next((i for i, x in enumerate(pool) if x.get("id") == rec["id"]), None)
             if idx_p is not None:
@@ -394,20 +506,24 @@ class Hub:
             self.status = "Hourly checks paused for Destination account. Existing Spotify playlists remain."
             return
         if job == "move":
+            job_id = (arg or {}).get("_job_id", "")
             direction = (arg or {}).get("direction", "forward")
             kind = (arg or {}).get("kind", "")
             item_id = (arg or {}).get("id", "")
             target_pid = (arg or {}).get("target") or None
             src_list = (arg or {}).get("src_list") or ""
+            def _move_prog(pct, phase):
+                self.step(pct, phase, item_id=item_id, target_id=target_pid or "", job_id=job_id)
+
             if direction in ("same_active", "same_next"):
                 acct = dest if (direction == "same_next" and dest) else active
                 if not acct or kind != "track":
                     raise sp.StopSync("Select a valid song and target playlist in your library.")
                 if src_list and target_pid and src_list == target_pid:
                     raise sp.StopSync("Song is already in this playlist.")
-                self.step(30, "Updating song destination in your library…")
+                _move_prog(25, "Updating song destination in your library…")
                 api, prof = self.open(acct)
-                res = sp.transfer_item(api, api, prof, "track", item_id, target_pid)
+                res = sp.transfer_item(api, api, prof, "track", item_id, target_pid, progress=_move_prog)
                 removed_src = False
                 if src_list and src_list not in ("__liked__", "top", "recent"):
                     try:
@@ -422,12 +538,21 @@ class Hub:
                                 removed_src = True
                     except Exception as err:
                         self.record_error("move_same", err)
-                self.step(85, "Refreshing library…")
+                _move_prog(90, "Refreshing library…")
                 prev = sp.preview_library(api, prof)
                 if acct is dest:
                     dest["preview"] = prev
                 else:
                     d["preview"] = prev
+                if job_id and (res.get("added_uris") or removed_src):
+                    self.undo_specs[job_id] = {
+                        "kind": "track", "direction": direction, "uri": item_id,
+                        "target": res.get("target") or target_pid or "__liked__",
+                        "added_uris": list(res.get("added_uris") or []),
+                        "restored_src": src_list if removed_src else "",
+                    }
+                    if len(self.undo_specs) > 15:
+                        self.undo_specs.pop(next(iter(self.undo_specs)))
                 self.status = ("Moved song to selected playlist." if removed_src else res["message"])
                 d["last"] = stamp()
                 return
@@ -439,19 +564,78 @@ class Hub:
             else:
                 src_acct, dst_acct = active, dest
                 src_prev = d.setdefault("preview", {})
-            self.step(20, "Connecting accounts…")
+            _move_prog(15, "Connecting accounts…")
             src_api, _ = self.open(src_acct)
             dst_api, dst_profile = self.open(dst_acct)
-            self.step(55, "Transferring and checking duplicates…")
-            res = sp.transfer_item(src_api, dst_api, dst_profile, kind, item_id, target_pid)
-            self.step(85, "Updating both canvases…")
+            res = sp.transfer_item(src_api, dst_api, dst_profile, kind, item_id, target_pid, progress=_move_prog)
+            _move_prog(92, "Updating both canvases…")
+            if kind == "playlist" and res.get("pid"):
+                cmap = d.setdefault("rev_copies" if direction == "reverse" else "copies", {})
+                cmap[item_id] = res["pid"]
             _remove_from_preview(src_prev, kind, item_id)
             dst_prev = sp.preview_library(dst_api, dst_profile)
             if direction == "reverse":
                 d["preview"] = dst_prev
             else:
                 dest["preview"] = dst_prev
+            if job_id and (res.get("added_uris") or res.get("created_new")):
+                self.undo_specs[job_id] = {
+                    "kind": kind, "direction": direction,
+                    "uri": item_id if kind == "track" else "",
+                    "src_id": item_id,
+                    "target": res.get("target") or target_pid or "__liked__",
+                    "pid": res.get("pid", ""), "name": res.get("name", ""),
+                    "created_new": bool(res.get("created_new")),
+                    "added_uris": list(res.get("added_uris") or []),
+                }
+                if len(self.undo_specs) > 15:
+                    self.undo_specs.pop(next(iter(self.undo_specs)))
             self.status = res["message"]
+            d["last"] = stamp()
+            return
+        if job == "undo":
+            undo_id = (arg or {}).get("undo_id", "")
+            spec = self.undo_specs.pop(undo_id, None)
+            if not spec:
+                raise sp.StopSync("This action can no longer be undone.")
+            direction = spec.get("direction", "forward")
+            if direction == "same_next":
+                src_acct = dst_acct = dest
+            elif direction == "same_active":
+                src_acct = dst_acct = active
+            elif direction == "reverse":
+                src_acct, dst_acct = dest, active
+            else:
+                src_acct, dst_acct = active, dest
+            if not dst_acct:
+                raise sp.StopSync("Connected account missing for undo.")
+            self.step(30, "Reverting transfer on Spotify…", job_id=(arg or {}).get("_job_id", ""))
+            dst_api, dst_prof = self.open(dst_acct)
+            src_api, src_prof = (self.open(src_acct) if (src_acct and src_acct is not dst_acct) else (dst_api, dst_prof))
+            msg = sp.undo_transfer(src_api, dst_api, spec)
+            if spec.get("kind") == "playlist" and spec.get("src_id"):
+                cmap = d.get("rev_copies" if direction == "reverse" else "copies") or {}
+                if cmap.get(spec["src_id"]) == spec.get("pid"):
+                    cmap.pop(spec["src_id"], None)
+            self.step(80, "Refreshing library…", job_id=(arg or {}).get("_job_id", ""))
+            dst_prev = sp.preview_library(dst_api, dst_prof)
+            if dst_acct is dest:
+                dest["preview"] = dst_prev
+            else:
+                d["preview"] = dst_prev
+            if src_acct and src_acct is not dst_acct:
+                src_prev = sp.preview_library(src_api, src_prof)
+                if src_acct is dest:
+                    dest["preview"] = src_prev
+                else:
+                    d["preview"] = src_prev
+            for q in self.queue_items:
+                if q["id"] == undo_id:
+                    q["status"] = "undone"
+                    q["undoable"] = False
+                    q["message"] = msg
+                    break
+            self.status = msg
             d["last"] = stamp()
             return
         if job == "create_playlist":

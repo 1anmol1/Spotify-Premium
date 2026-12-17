@@ -167,7 +167,19 @@ def _fmt_total_dur(tracks):
     return f"{hrs} hr {mins} min" if hrs else f"{mins} min {secs} sec"
 
 
-def render_canvas(side, acct, preview, csrf, rev, has_other, allow_g=False):
+def _canvas_transfer_sets(v):
+    copies = v.get("copies") or {}
+    rev_copies = v.get("rev_copies") or {}
+    active_pls = (v.get("preview") or {}).get("playlists") or []
+    next_pls = (v.get("next_preview") or {}).get("playlists") or []
+    opp_for_active = {(p.get("name") or "").strip().casefold() for p in next_pls if p.get("name")}
+    opp_for_next = {(p.get("name") or "").strip().casefold() for p in active_pls if p.get("name")}
+    active_ids = set(copies.keys()) | set(rev_copies.values())
+    next_ids = set(copies.values()) | set(rev_copies.keys())
+    return active_ids, opp_for_active, next_ids, opp_for_next
+
+
+def render_canvas(side, acct, preview, csrf, rev, has_other, allow_g=False, transferred_ids=None, transferred_names=None):
     role = "Current" if side == "active" else "Destination"
     badge = "Old account" if side == "active" else "New account"
     arrow = "→" if side == "active" else "←"
@@ -206,19 +218,25 @@ def render_canvas(side, acct, preview, csrf, rev, has_other, allow_g=False):
     likes_total = preview.get("likes_total") if preview.get("likes_total") is not None else len(liked)
     sync_act = "sync" if side == "active" else "sync_target"
 
+    email_lbl = (acct[3] if len(acct) > 3 and acct[3] else acct[0])
+    tier_lbl = (acct[4] if len(acct) > 4 and acct[4] else "")
+    tier_cls = "tier-premium" if tier_lbl.casefold() == "premium" else ("tier-free" if tier_lbl else "tier-unk")
+    tier_pill = f'<span class="tier-pill {tier_cls}">{esc(tier_lbl)}</span>' if tier_lbl else ""
+    tier_sub = f"{esc(tier_lbl)} subscription" if tier_lbl else "Connected Spotify"
+
     replace_mode = "replace_active" if side == "active" else "replace_next"
-    head = (f'<div class="canvas-head"><div class="acct-top">{collapse_btn}{avatar_html(acct[2] if len(acct)>2 else "", acct[0], f"{badge} · {acct[0]}")}'
-            f'<div class="acct-id"><span class="role-tag">{badge}</span><strong data-tip="{esc(role)} · {esc(acct[0])}">{esc(role)} · {esc(acct[0])}</strong>'
-            f'<small>App …{esc(acct[1])}</small></div></div>'
+    head = (f'<div class="canvas-head"><div class="acct-top">{collapse_btn}{avatar_html(acct[2] if len(acct)>2 else "", email_lbl, f"{badge} · {email_lbl}")}'
+            f'<div class="acct-id"><span class="role-tag">{badge} {tier_pill}</span><strong data-tip="{esc(email_lbl)} ({esc(tier_lbl or "Spotify")})">{esc(email_lbl)}</strong>'
+            f'<small>{tier_sub}</small></div></div>'
             f'<div class="head-actions">'
             + f("authorize", "⇄ Change", f'<input type="hidden" name="mode" value="{replace_mode}">', kind="pill-btn sub change-acct-btn", attrs=f'class="inline-form" data-tip="Switch {role} Spotify account"')
             + f'<button type="button" class="pill-btn toggle-create" data-side="{side}" data-tip="Create playlist">+</button>'
-            + f(sync_act, "↻ Sync", kind="pill-btn sub", attrs='data-tip="Refresh playlists, covers, and songs"') + '</div></div>')
+            + f(sync_act, "↻ Sync", kind="pill-btn sub js-async-form", attrs='data-tip="Refresh playlists, covers, and songs"') + '</div></div>')
 
     create_box = (f'<div class="create-box" data-create-box="{side}" hidden>'
                   + f("create_playlist", "Create",
                       f'<input type="hidden" name="side" value="{side}"><input name="name" maxlength="100" required placeholder="New playlist name">',
-                      kind="pill-btn") + '</div>')
+                      kind="pill-btn", attrs='class="js-async-form"') + '</div>')
 
     lib_head = (f'<div class="lib-bar"><span class="chip-active">Playlists</span>'
                 f'<input type="search" class="canvas-search" data-side="{side}" placeholder="Search in Your Library…"></div>')
@@ -246,22 +264,28 @@ def render_canvas(side, acct, preview, csrf, rev, has_other, allow_g=False):
         pcount = p.get("count") if p.get("count") is not None else len(p.get("tracks") or [])
         pdur = _fmt_total_dur(p.get("tracks") or [])
         pcover = esc(p.get("cover", ""))
+        is_transferred = bool(
+            (p.get("id") and p.get("id") in (transferred_ids or ()))
+            or (raw_name.strip().casefold() in (transferred_names or ()))
+        )
         dup_cnt = int(p.get("dup_count") or 0)
         diff_names = p.get("diff_user_names") or []
         dup_note = f" · ⚠ {dup_cnt} dup" + (" (diff users)" if diff_names else "") if dup_cnt else ""
         sub_label = (f"Genre · {pcount} songs" if is_genre_pl else f"Playlist · {powner} · {pcount} songs") + dup_note
+        xfer_badge = '<span class="xfer-done-pill" data-tip="Already exists on opposite account">Already transferred</span>' if is_transferred else ""
+        move_tip = "Already transferred — click to check & sync missing songs" if is_transferred else "Transfer playlist to opposite account"
         move_btn = (f'<button type="button" class="mini-move" data-move-kind="playlist" data-move-id="{pid}" '
-                    f'data-move-side="{side}" data-tip="Transfer playlist to opposite account">{arrow}</button>' if has_other else "")
+                    f'data-move-side="{side}" data-transferred="{"1" if is_transferred else "0"}" data-tip="{move_tip}">{arrow}</button>' if has_other else "")
         drop_attr = f' data-drop-side="{side}" data-drop-target="{pid}"' if p.get("owned") else ""
         tracks_html = render_table(p.get("tracks") or [], pid, side, has_other, owned_pl=bool(p.get("owned")))
         item_html = (
-            f'<div class="pl-group{" is-genre-item" if is_genre_pl else ""}" data-group="{pid}" data-side="{side}">'
+            f'<div class="pl-group{" is-genre-item" if is_genre_pl else ""}{" is-transferred" if is_transferred else ""}" data-group="{pid}" data-side="{side}" data-transferred="{"1" if is_transferred else "0"}">'
             f'<div class="pl-row drop-slot" draggable="true" data-kind="playlist" data-id="{pid}" data-uri="{esc(p.get("uri", ""))}" data-side="{side}" '
-            f'data-toggle="{pid}" data-open-center="1" data-title="{pname}" data-owner="{powner}" data-count="{pcount}" data-dur="{esc(pdur)}" data-owned="{"1" if p.get("owned") else "0"}" data-cover="{pcover}" data-dup-count="{dup_cnt}" data-diff-users="{esc(", ".join(diff_names))}" '
-            f'{drop_attr} data-search="{esc(raw_name.lower())}" data-tip="{display_name} · {pcount} songs">'
+            f'data-toggle="{pid}" data-open-center="1" data-title="{pname}" data-owner="{powner}" data-count="{pcount}" data-dur="{esc(pdur)}" data-owned="{"1" if p.get("owned") else "0"}" data-cover="{pcover}" data-dup-count="{dup_cnt}" data-diff-users="{esc(", ".join(diff_names))}" data-transferred="{"1" if is_transferred else "0"}" '
+            f'{drop_attr} data-search="{esc(raw_name.lower())}" data-tip="{display_name} · {pcount} songs{" · Already transferred" if is_transferred else ""}">'
             f'<button type="button" class="chev" data-tip="Expand or minimize songs" aria-expanded="false">▸</button>'
             f'{cover_html(p.get("cover"), "pl-thumb")}'
-            f'<div class="pl-meta"><strong>{display_name}</strong><small>{sub_label}</small></div>'
+            f'<div class="pl-meta"><strong>{display_name} {xfer_badge}</strong><small>{sub_label}</small></div>'
             f'{move_btn}</div>'
             f'<div class="inline-songs"><div class="inline-inner">{tracks_html}</div></div></div>'
         )
@@ -415,23 +439,31 @@ def render_player_bar(v, csrf):
     )
 
 
-def hero_html(hub, refresh_path="/"):
-    v = hub.view
-    active = v["active"]
-    prog = hub.progress or {"pct": 0, "phase": "Idle"}
-    pct = prog["pct"] if hub.busy else (100 if active and v["last"] else 0)
-    state = "Syncing" if hub.busy else ("Auto-categorize on" if (v["auto"] or v.get("next_auto")) else ("Connected" if active else "Start here"))
-    hero_cls = "hero is-busy" if hub.busy else "hero"
-    eq = '<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>' if (hub.busy or v["auto"] or v.get("next_auto")) else ""
-    html = (f'<section class="{hero_cls}"><div class="hero-row"><strong>{eq}{state}</strong>'
-            f'<a class="refresh" href="{esc(refresh_path)}">Refresh ↻</a></div>'
-            f'<p role="status">{esc(hub.status)}</p>'
-            f'<div class="progress-wrap"><progress class="progress-track" max="100" value="{pct}">{pct}%</progress>'
-            f'<div class="progress-meta"><small id="phase">{esc(prog["phase"] if hub.busy else (v["last"] or "Ready"))}</small>'
-            f'<small id="pct">{pct}%</small></div></div></section>')
-    if hub.busy:
-        html += '<span id="busy" hidden></span>'
-    return html
+def bg_queue_dock(hub, csrf="", show_bar=False):
+    items = hub.queue_items or []
+    hidden_attr = "" if (items or hub.busy or show_bar) else " hidden"
+    rows = []
+    for q in reversed(items[-5:]):
+        st = q.get("status", "")
+        undo_btn = (
+            f'<button type="button" class="pill-btn sub bg-undo-btn" data-job-id="{esc(q["id"])}" '
+            f'data-tip="{"Cancel queued action" if st == "queued" else "Undo this transfer"}">↶ Undo</button>'
+            if (st == "queued" or q.get("undoable")) else ""
+        )
+        pct_txt = f'{q.get("pct", 0)}%' if st == "running" else ("Queued" if st == "queued" else st.title())
+        rows.append(
+            f'<div class="bg-q-item st-{esc(st)}">'
+            f'<div class="bg-q-info"><strong>{esc(q.get("title", "Task"))}</strong>'
+            f'<small>{esc(q.get("message") or q.get("phase") or pct_txt)}</small></div>'
+            f'<div class="bg-q-act"><span class="bg-q-pct">{esc(pct_txt)}</span>{undo_btn}</div></div>'
+        )
+    busy_flag = '<span id="busy" hidden></span>' if hub.busy else ""
+    return (
+        f'<div id="bg-queue-dock" class="bg-queue-dock" data-seq="{hub.completed_seq}" '
+        f'data-busy="{"1" if hub.busy else "0"}" data-csrf="{csrf}"{hidden_attr}>'
+        f'<div class="bg-dock-head"><span class="bg-dot"></span><span id="bg-status-txt" role="status">{esc(hub.status)}</span></div>'
+        f'<div id="bg-queue-list" class="bg-queue-list">{"".join(rows)}</div></div>{busy_flag}'
+    )
 
 
 def dashboard_library(hub, nav):
@@ -442,16 +474,16 @@ def dashboard_library(hub, nav):
 
     active, dest = v["active"], v["next"]
     has_both = bool(active and dest)
-    bridge_cls = "bridge is-flowing" if (has_both and hub.busy) else ("bridge is-ready" if has_both else "bridge")
-    html = hero_html(hub, "/")
-    html += '<section class="stage"><div class="stage-head"><h2>Your Library · Old ↔ New</h2>'
+    active_ids, opp_active, next_ids, opp_next = _canvas_transfer_sets(v)
+    html = '<section class="stage"><div class="stage-head"><h2>Your Library · Old ↔ New</h2>'
     if has_both:
-        html += '<small>Select a playlist or song to open it in the center view, or drag songs and playlists between Old and New accounts.</small>'
+        html += '<small>Select a playlist or song to open it in the center view, or drag songs and playlists between Old and New accounts. Actions queue automatically in the background.</small>'
     html += '</div><div id="spotify-shell" class="spotify-shell">'
-    html += render_canvas("active", active, v.get("preview") or {}, csrf, v["rev"], has_both, allow_g=bool(v.get("allow_generes")))
+    html += render_canvas("active", active, v.get("preview") or {}, csrf, v["rev"], has_both, allow_g=bool(v.get("allow_generes")), transferred_ids=active_ids, transferred_names=opp_active)
     html += render_center_stage(v, csrf, has_both)
-    html += render_canvas("next", dest, v.get("next_preview") or {}, csrf, v["rev"], has_both, allow_g=bool(v.get("next_allow_generes")))
+    html += render_canvas("next", dest, v.get("next_preview") or {}, csrf, v["rev"], has_both, allow_g=bool(v.get("next_allow_generes")), transferred_ids=next_ids, transferred_names=opp_next)
     html += '</div>'
+    html += bg_queue_dock(hub, csrf)
 
     if active:
         html += ('<form id="move-form" action="/move" method="post" hidden>'
@@ -479,12 +511,13 @@ def dashboard_library(hub, nav):
     pool_checks = "".join(
         f'<div class="pool-row">'
         f'<label class="chk pool-chk"><input type="checkbox" name="sources" value="{esc(a["id"])}"> '
-        f'{avatar_html(a.get("avatar",""), a["label"])}<span>{esc(a["label"])}</span><small>…{esc(a["client"])}</small></label>'
+        f'{avatar_html(a.get("avatar",""), a.get("email") or a["label"])}<span>{esc(a.get("email") or a["label"])}</span>'
+        f'<small>{esc(a.get("tier") or "Spotify")}</small></label>'
         f'<button type="button" class="pill-btn sub pool-remove" data-remove-id="{esc(a["id"])}" data-tip="Remove account from Multi-Account Sync">Remove</button>'
         '</div>'
         for a in pool
     ) or '<p class="note">Connect two or more Spotify accounts below to merge their songs and playlists into one chosen account.</p>'
-    pool_opts = "".join(f'<option value="{esc(a["id"])}">{esc(a["label"])}</option>' for a in pool)
+    pool_opts = "".join(f'<option value="{esc(a["id"])}">{esc(a.get("email") or a["label"])}</option>' for a in pool)
     multi_form = (
         f'<form id="multi-sync-form" action="/multi_sync" method="post">'
         f'<input type="hidden" name="nonce" value="{csrf}"><input type="hidden" name="revision" value="{v["rev"]}">'
@@ -552,7 +585,7 @@ def dashboard_genres(hub, nav):
     def f(action, label, extra="", kind="", attrs=""):
         return form(csrf, action, label, '<input type="hidden" name="revision" value="' + v["rev"] + '"><input type="hidden" name="next" value="/genres">' + extra, kind, attrs)
 
-    html = hero_html(hub, "/genres")
+    html = bg_queue_dock(hub, csrf, show_bar=bool(hub.busy or (hub.status and hub.status != "Ready")))
     if not v["active"]:
         html += '<section><h2>Connect Spotify first</h2><p>Connect your Spotify account on <a href="/">Library &amp; Transfer</a> before running auto-categorization.</p></section>'
         return page("Auto-Categorize", html, nav=nav, active_path="/genres")
@@ -619,7 +652,7 @@ def dashboard_discover(hub, nav):
     def f(action, label, extra="", kind="", attrs=""):
         return form(csrf, action, label, '<input type="hidden" name="revision" value="' + v["rev"] + '"><input type="hidden" name="next" value="/discover">' + extra, kind, attrs)
 
-    html = hero_html(hub, "/discover")
+    html = bg_queue_dock(hub, csrf, show_bar=bool(hub.busy or (hub.status and hub.status != "Ready")))
     if not v["active"]:
         html += '<section><h2>Connect Spotify first</h2><p>Connect your account on <a href="/">Library &amp; Transfer</a> to discover similar songs and insights.</p></section>'
         return page("Discover & Tools", html, nav=nav, active_path="/discover")
@@ -711,7 +744,7 @@ def dashboard_settings(hub, nav):
     def f(action, label, extra="", kind=""):
         return form(csrf, action, label, '<input type="hidden" name="revision" value="' + v["rev"] + '"><input type="hidden" name="next" value="/settings">' + extra, kind)
 
-    html = hero_html(hub, "/settings")
+    html = bg_queue_dock(hub, csrf, show_bar=bool(hub.busy or (hub.status and hub.status != "Ready")))
     if nav["role"] != "admin":
         html += ('<section><h2>Admin Access Required</h2>'
                  f'<p>Signed in as <b>{esc(nav["email"])}</b> (standard user). Admin authentication is required for User Management, Developer API changes, Snapshots, and Data Erasure.</p>'
@@ -1002,7 +1035,13 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 if owner not in sessions:
                     return message("Dashboard session ended. Sign in again.")
                 ticket = secrets.token_urlsafe(32)
-                confirms[ticket] = (time.monotonic()+300, {"client":cid, "label":sp.describe(p), "id":p["id"], "avatar":sp.cover_url(p), "token":api.refresh, "mode":mode})
+                p_email = (p.get("email") or "").strip()
+                p_tier = (p.get("product") or "").strip().capitalize()
+                confirms[ticket] = (time.monotonic()+300, {
+                    "client": cid, "label": sp.describe(p), "id": p["id"],
+                    "email": p_email, "tier": p_tier, "avatar": sp.cover_url(p),
+                    "token": api.refresh, "mode": mode,
+                })
                 response = go("/")
                 response.set_cookie("__Host-confirm",ticket,secure=True,httponly=True,samesite="lax",max_age=300)
                 return response
@@ -1053,7 +1092,24 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
         ticket = request.cookies.get("__Host-confirm","")
         if get:
             if path == "/status":
-                return JSONResponse({"busy": hub.busy, "status": hub.status, "progress": hub.progress, "last": hub.view["last"], "live": hub.live_feed}, headers=HEADERS)
+                return JSONResponse({
+                    "busy": hub.busy, "status": hub.status, "progress": hub.progress,
+                    "last": hub.view["last"], "live": hub.live_feed,
+                    "queue": hub.queue_items, "seq": hub.completed_seq,
+                }, headers=HEADERS)
+            if path == "/library_fragment":
+                v = hub.view
+                active, dest = v["active"], v["next"]
+                has_both = bool(active and dest)
+                active_ids, opp_active, next_ids, opp_next = _canvas_transfer_sets(v)
+                return JSONResponse({
+                    "active_html": render_canvas("active", active, v.get("preview") or {}, csrf, v["rev"], has_both, allow_g=bool(v.get("allow_generes")), transferred_ids=active_ids, transferred_names=opp_active),
+                    "next_html": render_canvas("next", dest, v.get("next_preview") or {}, csrf, v["rev"], has_both, allow_g=bool(v.get("next_allow_generes")), transferred_ids=next_ids, transferred_names=opp_next),
+                    "rev": v["rev"],
+                    "queue": hub.queue_items,
+                    "seq": hub.completed_seq,
+                    "status": hub.status,
+                }, headers=HEADERS)
             if path == "/player/state":
                 side = request.query_params.get("side", "active")
                 if side not in ("active", "next"):
@@ -1070,7 +1126,9 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 return message("Page unavailable.",404)
             if ticket in confirms:
                 a = confirms[ticket][1]
-                return page("Confirm listener",f'<section><div class="acct-top">{avatar_html(a.get("avatar",""), a["label"])}<div><h2>{esc(a["label"])}</h2><small>App ending in {esc(a["client"][-6:])}</small></div></div><p class="note">Store an encrypted login for this account. A different listener or app will be staged until you approve the transfer.</p>'
+                show_name = a.get("email") or a["label"]
+                show_tier = f"{a['tier']} subscription" if a.get("tier") else f"App ending in {a['client'][-6:]}"
+                return page("Confirm listener",f'<section><div class="acct-top">{avatar_html(a.get("avatar",""), show_name)}<div><h2>{esc(show_name)}</h2><small>{esc(show_tier)}</small></div></div><p class="note">Store an encrypted login for this account. A different listener or app will be staged until you approve the transfer.</p>'
                             + form(csrf,"confirm","Use this account")+form(csrf,"discard","Cancel",kind="sub")+"</section>", nav=nav, active_path=path)
             if path == "/genres":
                 return dashboard_genres(hub, nav)
@@ -1187,20 +1245,36 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
             error = hub.submit("add_rec", {"uri": data.get("uri", ""), "target": data.get("target", "__liked__")}, data.get("revision", ""))
         elif path == "/discover/insights":
             error = hub.submit("insights", {"side": data.get("side", "active")}, data.get("revision", ""))
-        elif path == "/move":
+        is_async = request.headers.get("x-mixport-async") == "1"
+        if path == "/undo":
+            res = await run_in_threadpool(hub.cancel_or_undo, data.get("job_id", ""))
+            res["queue"] = hub.queue_items
+            res["seq"] = hub.completed_seq
+            return JSONResponse(res, headers=HEADERS)
+        if path == "/move":
             payload = {
                 "direction": data.get("direction", "forward"),
                 "kind": data.get("kind", ""),
                 "id": data.get("id", ""),
                 "src_list": data.get("src_list", ""),
                 "target": data.get("target", ""),
+                "title": data.get("title", ""),
             }
+            if is_async:
+                jid = hub.submit_queued("move", payload, title=payload["title"] or f"Transfer {payload['kind']}")
+                return JSONResponse({"ok": bool(jid), "job_id": jid, "queue": hub.queue_items, "seq": hub.completed_seq}, status_code=200 if jid else 409, headers=HEADERS)
             error = hub.submit("move", payload, data.get("revision", ""))
         elif path == "/create_playlist":
             payload = {"side": data.get("side", "active"), "name": data.get("name", ""), "in_generes": data.get("in_generes") == "1"}
+            if is_async:
+                jid = hub.submit_queued("create_playlist", payload, title=f"Create '{payload['name']}'")
+                return JSONResponse({"ok": bool(jid), "job_id": jid, "queue": hub.queue_items, "seq": hub.completed_seq}, status_code=200 if jid else 409, headers=HEADERS)
             error = hub.submit("create_playlist", payload, data.get("revision", ""))
         elif path == "/rename_playlist":
             payload = {"side": data.get("side", "active"), "pid": data.get("pid", ""), "name": data.get("name", "")}
+            if is_async:
+                jid = hub.submit_queued("rename_playlist", payload, title=f"Rename to '{payload['name']}'")
+                return JSONResponse({"ok": bool(jid), "job_id": jid, "queue": hub.queue_items, "seq": hub.completed_seq}, status_code=200 if jid else 409, headers=HEADERS)
             error = hub.submit("rename_playlist", payload, data.get("revision", ""))
         elif path == "/admin/health_check":
             if role != "admin":
@@ -1228,8 +1302,14 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
             error = hub.submit("remove_pool", {"id": data.get("id", "")}, data.get("revision", ""))
         elif path == "/dedupe_playlist":
             payload = {"side": data.get("side", "active"), "pid": data.get("pid", ""), "uri": data.get("uri", "")}
+            if is_async:
+                jid = hub.submit_queued("dedupe_playlist", payload, title="Remove duplicate")
+                return JSONResponse({"ok": bool(jid), "job_id": jid, "queue": hub.queue_items, "seq": hub.completed_seq}, status_code=200 if jid else 409, headers=HEADERS)
             error = hub.submit("dedupe_playlist", payload, data.get("revision", ""))
         elif path in ("/transfer","/recover","/cancel","/merge","/sync","/sync_target","/pause","/pause_target","/snapshot","/erase","/accept"):
+            if is_async and path in ("/sync", "/sync_target"):
+                jid = hub.submit_queued(path[1:], data.get("rules", ""), title="Sync library" if path == "/sync" else "Sync destination")
+                return JSONResponse({"ok": bool(jid), "job_id": jid, "queue": hub.queue_items, "seq": hub.completed_seq}, status_code=200 if jid else 409, headers=HEADERS)
             if path in ("/snapshot", "/recover", "/erase", "/accept") and role != "admin":
                 return message("Admin login required for sensitive actions.", 403)
             if path in ("/erase","/accept") and data.get("decision") != path[1:].upper():

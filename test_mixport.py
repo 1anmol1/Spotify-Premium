@@ -91,12 +91,18 @@ class Account:
                 return {}
             return self.playing
         if p.startswith('/playlists/'):
-            pl=self.playlists[p.split('/')[2]]
+            parts = p.split('/')
+            pid = parts[2]
+            if len(parts) > 3 and parts[3] == 'followers' and m == 'DELETE':
+                self.playlists.pop(pid, None)
+                return {}
+            pl=self.playlists[pid]
             if m=='PUT': pl.update(body)
             return pl
         if p.startswith('/me/library'):
             group=q['uris'][0].split(',')
             if m=='PUT': self.items.update(group)
+            elif m=='DELETE': self.items.difference_update(group)
             else: return [uri in self.items for uri in group]
             return
         if p=='/me/following': return {'artists':{'items':[],'next':None}}
@@ -232,7 +238,8 @@ class Tests(unittest.TestCase):
                 for _ in range(50):
                     if website.state.hub.view["active"]: break
                     time.sleep(.02)
-                self.assertIn("Current · source",c.get("/").text)
+                self.assertIn("Old account",c.get("/").text)
+                self.assertIn("source",c.get("/").text)
                 self.assertEqual(c.post("/sync",data={"nonce":nonce,"revision":"stale"}).status_code,409)
                 self.assertNotIn("Your library",c.post("/logout",data={"nonce":nonce}).text)
 
@@ -717,6 +724,104 @@ class Tests(unittest.TestCase):
             self.assertFalse(tok_free["eligible"])
             self.assertNotIn("access_token", tok_free)
             self.old.profile["product"] = "premium"
+
+    def test_bg_queue_undo_mail_tier_and_violet_transferred(self):
+        # Connect Old & New accounts carrying Spotify email + subscription tier (and NO raw Spotify ID in label)
+        self.old.profile.update({"id": "hidden_id_999", "email": "old.listener@example.com", "product": "premium", "display_name": "Anmol Old"})
+        self.new.profile.update({"id": "hidden_dest_888", "email": "new.listener@example.com", "product": "free", "display_name": "Anmol New"})
+        self.assertEqual(s.describe(self.old.profile), "old.listener@example.com")
+
+        self.h.perform("connect", {
+            "id": "source", "client": self.client, "label": "Anmol Old (hidden_id_999)",
+            "email": "old.listener@example.com", "tier": "Premium", "token": "fake-token-source", "mode": "replace_active",
+        })
+        self.h.perform("connect", {
+            "id": "target", "client": self.client, "label": "new.listener@example.com",
+            "email": "new.listener@example.com", "tier": "Free", "token": "fake-token-target", "mode": "replace_next",
+        })
+        self.h.perform("sync")
+        self.h.perform("sync_target")
+        self.h.publish()
+
+        base = "https://example.test"
+        website = app.build(self.client, base, self.passwd, self.key, self.root)
+        website.state.hub.data = self.h.data
+        website.state.hub.open = self.h.open
+        website.state.hub.publish()
+        with TestClient(website, base_url=base, headers={"Origin": base}) as c:
+            home = c.post("/login", data={"password": self.passwd})
+            self.assertEqual(home.status_code, 200)
+            # Top progress-track hero bar removed; background queue dock present
+            self.assertNotIn("progress-track", home.text)
+            self.assertIn("bg-queue-dock", home.text)
+            # Account email & tier displayed instead of raw Spotify account ID
+            self.assertIn("old.listener@example.com", home.text)
+            self.assertIn("new.listener@example.com", home.text)
+            self.assertIn("tier-premium", home.text)
+            self.assertIn("tier-free", home.text)
+            self.assertNotIn("hidden_id_999", home.text)
+            self.assertNotIn("hidden_dest_888", home.text)
+
+            nonce = re.search('name="nonce" value="([^"]+)"', home.text)[1]
+            # Async queued moves never trigger reload or 2s block; both queue cleanly in background
+            r1 = c.post("/move", headers={"X-Mixport-Async": "1"}, data={
+                "nonce": nonce, "direction": "forward", "kind": "playlist", "id": "mylist", "title": "mylist",
+            })
+            r2 = c.post("/move", headers={"X-Mixport-Async": "1"}, data={
+                "nonce": nonce, "direction": "forward", "kind": "track", "id": track("b"), "target": "__liked__", "title": "Song B",
+            })
+            self.assertEqual(r1.status_code, 200)
+            self.assertEqual(r2.status_code, 200)
+            j1 = r1.json()
+            self.assertTrue(j1["ok"] and j1["job_id"])
+
+            # Wait for background worker to complete both queued jobs
+            for _ in range(100):
+                st = c.get("/status").json()
+                if not st["busy"] and len(st["queue"]) >= 2 and all(q["status"] == "done" for q in st["queue"][-2:]):
+                    break
+                time.sleep(0.03)
+            self.assertEqual(len(self.new.playlists), 1)
+            self.assertIn(track("b"), self.new.items)
+
+            # Fragment endpoint returns updated canvases showing transferred violet state + Already transferred badge
+            frag = c.get("/library_fragment").json()
+            self.assertIn("is-transferred", frag["next_html"])
+            self.assertIn("Already transferred", frag["next_html"])
+
+            # Undo the playlist transfer cleanly -> removes destination copy via /playlists/{pid}/followers
+            u1 = c.post("/undo", headers={"X-Mixport-Async": "1"}, data={"nonce": nonce, "job_id": j1["job_id"]}).json()
+            self.assertTrue(u1["ok"])
+            for _ in range(100):
+                st = c.get("/status").json()
+                if not st["busy"]:
+                    break
+                time.sleep(0.03)
+            self.assertEqual(len(self.new.playlists), 0)
+
+            # Cancel a queued item before it executes while an earlier queued task is in progress
+            from threading import Event
+            hold, entered = Event(), Event()
+            orig_open = website.state.hub.open
+            def slow_open(acct):
+                entered.set()
+                hold.wait(timeout=2)
+                return orig_open(acct)
+            website.state.hub.open = slow_open
+            try:
+                blocker_id = website.state.hub.submit_queued("move", {"direction": "forward", "kind": "track", "id": track("b"), "target": "__liked__"}, title="Blocker")
+                self.assertTrue(blocker_id)
+                entered.wait(timeout=2)
+                pending_id = website.state.hub.submit_queued("move", {"direction": "forward", "kind": "track", "id": track("a"), "target": "__liked__"}, title="Song A")
+                canc = c.post("/undo", headers={"X-Mixport-Async": "1"}, data={"nonce": nonce, "job_id": pending_id}).json()
+                self.assertTrue(canc["ok"] and canc.get("cancelled"))
+            finally:
+                hold.set()
+                website.state.hub.open = orig_open
+                for _ in range(100):
+                    if not c.get("/status").json()["busy"]:
+                        break
+                    time.sleep(0.03)
 
 
 if __name__=="__main__":

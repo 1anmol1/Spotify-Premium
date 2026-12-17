@@ -689,6 +689,92 @@ progress.pb-progress::-moz-progress-bar { background: var(--green-hi); border-ra
 }
 .pb-vol { width: 74px; min-height: 0; padding: 0; margin: 0; accent-color: var(--green-hi); background: transparent; border: 0; }
 
+/* Account Subscription Tier Badge & Already-Transferred Violet State */
+.tier-pill {
+  display: inline-block; margin-left: 5px; padding: 1px 6px; border-radius: 999px;
+  font-size: 9.5px; font-weight: 700; letter-spacing: .4px; vertical-align: middle;
+}
+.tier-pill.tier-premium { background: rgba(30, 215, 96, 0.16); color: var(--green-hi); border: 1px solid rgba(30, 215, 96, 0.4); }
+.tier-pill.tier-free { background: rgba(255, 255, 255, 0.08); color: #c7c7c7; border: 1px solid #3f3f3f; }
+.tier-pill.tier-unk { background: rgba(255, 255, 255, 0.06); color: var(--muted); }
+
+.pl-group { position: relative; }
+.pl-group.is-transferred {
+  background: linear-gradient(135deg, rgba(139, 92, 246, 0.25), rgba(109, 40, 217, 0.16));
+  border-color: rgba(167, 139, 250, 0.62);
+}
+.pl-group.is-transferred > .pl-row:hover { background: rgba(139, 92, 246, 0.22); }
+.pl-group.is-transferred > .pl-row.is-selected { background: rgba(124, 58, 237, 0.3); }
+.spotify-shell.is-collapsed-left .pane-active .pl-group.is-transferred .pl-row,
+.spotify-shell.is-collapsed-right .pane-next .pl-group.is-transferred .pl-row {
+  background: rgba(139, 92, 246, 0.24); border-color: rgba(167, 139, 250, 0.6);
+}
+.xfer-done-pill {
+  display: inline-block; margin-left: 5px; padding: 1px 6px; border-radius: 999px;
+  font-size: 9.5px; font-weight: 700; color: #ddd6fe;
+  background: rgba(139, 92, 246, 0.34); border: 1px solid rgba(196, 181, 253, 0.45);
+  vertical-align: middle;
+}
+
+/* Whole-Playlist Blur + Left-to-Right Translucent Green Transfer Progress Overlay */
+.pl-group.is-transferring > .pl-row,
+.pl-group.is-queued > .pl-row {
+  filter: blur(1.6px) brightness(.82);
+  transition: filter .2s ease;
+}
+.pl-xfer-overlay {
+  position: absolute; inset: 0; z-index: 6; pointer-events: none;
+  border-radius: inherit; overflow: hidden;
+  background: rgba(8, 12, 10, 0.28); backdrop-filter: blur(2px);
+  display: flex; align-items: center; justify-content: flex-end; padding: 0 10px;
+}
+.pl-xfer-fill {
+  position: absolute; top: 0; left: 0; bottom: 0; width: 0%;
+  background: linear-gradient(90deg, rgba(29, 185, 84, 0.32), rgba(30, 215, 96, 0.56));
+  box-shadow: 4px 0 16px rgba(30, 215, 96, 0.48);
+  transition: width .28s cubic-bezier(.22, 1, .36, 1);
+}
+.pl-xfer-hud {
+  position: relative; z-index: 2; display: inline-flex; align-items: center; gap: 6px;
+  pointer-events: auto;
+}
+.pl-xfer-txt {
+  font-size: 11px; font-weight: 700; color: #ecfdf5;
+  padding: 2px 8px; border-radius: 999px;
+  background: rgba(10, 22, 15, 0.78); border: 1px solid rgba(30, 215, 96, 0.5);
+}
+tr.track-row.is-transferring {
+  background: linear-gradient(90deg, rgba(29, 185, 84, 0.28), rgba(30, 215, 96, 0.14));
+}
+tr.track-row.is-transferring td { opacity: .82; }
+
+/* Background Queue & Undo Tray (replaces top progress bar) */
+.bg-queue-dock {
+  margin-top: 10px; padding: 10px 12px; border-radius: 12px;
+  background: #141414; border: 1px solid #2b2b2b;
+  display: flex; flex-direction: column; gap: 8px; animation: popIn .2s ease both;
+}
+.bg-queue-dock[hidden] { display: none; }
+.bg-dock-head { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ink); font-weight: 600; }
+.bg-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green-hi); flex-shrink: 0; }
+.bg-queue-dock[data-busy="1"] .bg-dot { animation: flowDots 1s ease-in-out infinite; }
+.bg-queue-list { display: flex; flex-direction: column; gap: 6px; }
+.bg-q-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 6px 10px; border-radius: 8px; background: #1c1c1c; border: 1px solid #2a2a2a;
+}
+.bg-q-item.st-running { border-color: rgba(30, 215, 96, 0.55); background: rgba(29, 185, 84, 0.1); }
+.bg-q-item.st-done { border-color: rgba(167, 139, 250, 0.45); background: rgba(139, 92, 246, 0.1); }
+.bg-q-item.st-error { border-color: rgba(248, 113, 113, 0.5); }
+.bg-q-info { min-width: 0; flex: 1; }
+.bg-q-info strong, .bg-q-info small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bg-q-info strong { font-size: 12.5px; }
+.bg-q-info small { font-size: 11px; color: var(--muted); }
+.bg-q-act { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.bg-q-pct { font-size: 11px; font-weight: 700; color: var(--green-hi); }
+.bg-q-item.st-done .bg-q-pct { color: #c4b5fd; }
+.bg-undo-btn { padding: 3px 8px; font-size: 11px; min-height: 26px; }
+
 footer { font-size: 12.5px; color: var(--muted); margin-top: 22px; }
 footer details { padding: 0; background: none; border: 0; }
 footer summary { margin-bottom: 8px; }
