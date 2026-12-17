@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+*.env
+*.enc
+*.log
+*.json
+*.zip
+.venv/
+__pycache__/
+*.pyc
+data/
+private/
+.DS_Store

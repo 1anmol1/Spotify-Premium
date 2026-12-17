@@ -1,0 +1,16 @@
+{
+  "id": "/",
+  "name": "Mixport · Personal library",
+  "short_name": "Mixport",
+  "description": "Manage your personal music library and transfer between authorized accounts.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f4f6f1",
+  "theme_color": "#102f32",
+  "icons": [
+    {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "/maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}

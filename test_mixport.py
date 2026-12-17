@@ -1,0 +1,185 @@
+"""Offline tests. All listeners and OAuth responses are synthetic."""
+import io, json, re, secrets, tempfile, time, unittest
+from html import unescape
+from pathlib import Path
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.parse import urlsplit, parse_qs
+from starlette.testclient import TestClient
+import app
+import spotify_transfer as s
+from hub import Hub
+
+class Account:
+    def __init__(self,k):
+        self.profile={'account_id':k,'id':k,'display_name':k}
+        self.items=set()
+        self.playlists={}
+        self.fail=False
+        self.expired=False
+    def add(self,pid,songs,rev):
+        self.playlists[pid]={'id':pid,'name':pid,'owner':self.profile,'uri':'spotify:playlist:'+pid,'description':'','public':False,'snapshot_id':str(rev),'songs':songs}
+    def call(self,m,url,body=None):
+        u=urlsplit(url); p=u.path; q=parse_qs(u.query)
+        if self.expired: raise s.SignInNeeded("login expired")
+        if p=='/me': return self.profile
+        if p=='/me/playlists' and m=='GET': return dict(items=list(self.playlists.values()),next=None)
+        if p=='/me/playlists' and m=='POST':
+            pid=self.profile['id']+'copy'+str(len(self.playlists))
+            self.add(pid,[],1)
+            self.playlists[pid].update(body)
+            return self.playlists[pid]
+        if '/items' in p:
+            pl=self.playlists[p.split('/')[2]]
+            if self.fail: raise OSError('network offline')
+            if m=='DELETE':
+                remove={t['uri'] for t in body['items']}
+                pl['songs']=[x for x in pl['songs'] if x not in remove]
+                pl['snapshot_id']=str(int(pl['snapshot_id'])+1)
+                return {}
+            if m=='POST':
+                pl['songs'].extend(body['uris'])
+                pl['snapshot_id']=str(int(pl['snapshot_id'])+1)
+                return {}
+            return dict(items=[{'item':{'uri':t}} for t in pl['songs']],next=None)
+        if p.startswith('/playlists/'):
+            pl=self.playlists[p.split('/')[2]]
+            if m=='PUT': pl.update(body)
+            return pl
+        if p.startswith('/me/library'):
+            group=q['uris'][0].split(',')
+            if m=='PUT': self.items.update(group)
+            else: return [uri in self.items for uri in group]
+            return
+        if p=='/me/following': return {'artists':{'items':[],'next':None}}
+        kind=next(k for k,v in s.KINDS.items() if '/me/'+v==p)
+        vals=[{kind:{'uri':v,'artists':[{'name':'Example Band'}]}} for v in self.items if v.startswith('spotify:'+kind+':')]
+        return {'items':vals,'next':None}
+
+track=lambda name:'spotify:track:'+name
+
+
+class Tests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.client = "a"*32
+        self.key = secrets.token_urlsafe(36)
+        self.passwd = secrets.token_urlsafe(32)
+        self.h = Hub(self.client,self.key,self.root)
+        self.accounts = {k:Account(k) for k in ["source","target","third"]}
+        self.old,self.new,self.third = self.accounts.values()
+        self.old.items.update([track("a"), track("b"),"spotify:album:abc"])
+        self.old.add("mylist",[track("b"),track("b"),track("c")],1)
+        self.h.open = lambda a:(self.accounts[a["id"]],self.accounts[a["id"]].profile)
+        self.connect("source")
+        s.GATE = s.Gate(self.root/"cooldown.json")
+
+    def connect(self,uid,cid=None):
+        self.h.perform("connect",{"id":uid, "client":cid or self.client, "label":uid,"token":"fake-token-"+uid})
+
+    def test_repeat_and_unlike(self):
+        self.new.items.add(track("existing"))
+        self.connect("target")
+        self.new.fail=True
+        with self.assertRaises(OSError):
+            self.h.perform("transfer")
+        self.assertEqual(self.h.data["active"]["id"],"source")
+        self.new.fail=False
+        self.h.perform("transfer")
+        self.assertEqual(len(self.new.playlists),1)
+        self.assertEqual(next(iter(self.new.playlists.values()))["songs"],self.old.playlists["mylist"]["songs"])
+        self.assertIn(track("existing"),self.new.items)
+        self.assertNotIn("fake-token-source",json.dumps(self.h.data))
+        self.assertNotIn("fake-token-target",self.h.path.read_text())
+        self.new.items.remove(track("b"))
+        self.connect("third","b"*32)
+        self.h.perform("transfer")
+        h2 = Hub(self.client,self.key,self.root)
+        self.assertEqual(h2.data["client"],"b"*32)
+        self.assertEqual(h2.data["active"]["id"],"third")
+        self.assertNotIn(track("b"),self.third.items)
+        self.h.perform("erase")
+        self.assertFalse(self.h.path.exists())
+
+    def test_genres_and_merge(self):
+        self.h.perform("enable","Pop = Example Band\nIndie = example band")
+        self.assertEqual(len(self.old.playlists),3)
+        self.old.items.remove(track("b"))
+        self.h.perform("sync")
+        self.assertEqual(self.old.playlists["mylist"]["songs"].count(track("b")),2)
+        for p in self.old.playlists.values():
+            if p["name"].startswith("Liked ·"):
+                self.assertEqual(p["songs"], [track("a")])
+        self.h.perform("merge")
+        self.h.perform("merge")
+        self.assertEqual(len(self.old.playlists),4)
+        self.assertEqual(sorted(list(self.old.playlists.values())[-1]["songs"]),[track("a"),track("b"),track("c")])
+
+    def test_expiry_and_recovery(self):
+        self.h.perform("snapshot")
+        self.connect("target","b"*32)
+        self.old.expired=True
+        self.h.perform("recover")
+        self.assertEqual(self.old.items,self.new.items)
+        self.assertIsNone(self.h.data["snapshot"])
+        self.h.perform("snapshot")
+        self.h.data["snapshot"]["expires"]=1
+        self.h.expire()
+        self.assertIsNone(self.h.data["snapshot"])
+
+    def test_blocked(self):
+        with patch.object(s,"urlopen",side_effect=HTTPError("x",403,"",{},io.BytesIO(b""))) as fake:
+            with self.assertRaises(s.StopSync):
+                s.GATE.request("x")
+            fake.assert_called_once()
+        with patch.object(s,"urlopen",side_effect=HTTPError("x",429,"",{"Retry-After":"7200"},io.BytesIO(b"QUOTA_EXCEEDED"))) as fake:
+            with self.assertRaises(s.StopSync):
+                s.GATE.request("x")
+            fresh=s.Gate(self.root/"cooldown.json")
+            self.assertGreater(fresh.until,time.time()+7100)
+            with self.assertRaises(s.StopSync):
+                fresh.request("x")
+            fake.assert_called_once()
+
+    def test_pwa(self):
+        base="https://example.test"
+        website=app.build(self.client,base,self.passwd,self.key,self.root)
+        with TestClient(website, base_url=base,headers={"Origin":base}) as c:
+            self.assertNotIn("Your library",c.get("/").text)
+            for path in app.STATIC:
+                r=c.get("/"+path)
+                self.assertEqual(r.status_code,200)
+                self.assertNotIn(self.key,r.text)
+            self.assertEqual(c.get("/manifest.webmanifest").json()["display"],"standalone")
+            self.assertEqual(c.get("/callback?state=bad&code=bad").status_code,400)
+            login=c.post("/login",data={"password":self.passwd})
+            self.assertIn("Your library",login.text)
+            self.assertEqual(login.headers["cache-control"],"no-store")
+            self.assertEqual(c.get("/.env").status_code,404)
+            nonce=re.search('name="nonce" value="([^"]+)"',login.text)[1]
+            self.assertEqual(c.post("/sync",data={"nonce":nonce},headers={"Origin":"https://evil.test"}).status_code,403)
+            self.assertEqual(c.post("/sync",data={"nonce":"bad"}).status_code,403)
+            authorize=c.post("/authorize",data={"nonce":nonce})
+            link=unescape(re.search('href="(https://accounts.spotify.com/authorize[^"]+)"',authorize.text)[1])
+            q=parse_qs(urlsplit(link).query)
+            self.assertEqual(q["code_challenge_method"],["S256"])
+            self.assertEqual(q["redirect_uri"],[base+"/callback"])
+            cb="/callback?code=fake&state="+q["state"][0]
+            with patch.object(s,"exchange",return_value={"access_token":"fake","refresh_token":"hiddenRefresh","expires_in":3600}), patch.object(s.Spotify,"call",return_value=self.old.profile):
+                confirm=c.get(cb)
+                self.assertIn("Confirm listener",confirm.text)
+                self.assertNotIn("hiddenRefresh",confirm.text)
+                self.assertEqual(c.get(cb).status_code,400)
+                c.post("/confirm",data={"nonce":nonce})
+                for _ in range(50):
+                    if website.state.hub.view["active"]: break
+                    time.sleep(.02)
+                self.assertIn("Current · source",c.get("/").text)
+                self.assertEqual(c.post("/sync",data={"nonce":nonce,"revision":"stale"}).status_code,409)
+                self.assertNotIn("Your library",c.post("/logout",data={"nonce":nonce}).text)
+
+
+if __name__=="__main__":
+    unittest.main()
