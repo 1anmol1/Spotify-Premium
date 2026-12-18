@@ -529,6 +529,74 @@ const moveForm = document.querySelector("#move-form");
 const dedupeForm = document.querySelector("#dedupe-form");
 const conflictModal = document.querySelector("#conflict-merge-modal");
 let pendingConflictConfirm = null;
+let pendingConflictAlt = null;
+
+const FEEL_GROUPS = [
+  ["bollywood", "hindi", "arijit singh", "shreya ghoshal", "pritam", "sachin-jigar", "badshah", "amit trivedi", "sonu nigam", "jubin nautiyal", "atif aslam", "romantic"],
+  ["punjabi", "diljit dosanjh", "karan aujla", "ap dhillon", "sidhu moose wala", "shubh", "guru randhawa", "talwiinder"],
+  ["rap", "hip hop", "hip-hop", "divine", "eminem", "drake", "kendrick lamar", "travis scott", "kanye west", "kr$na", "seedhe maut", "raftaar"],
+  ["phonk", "montagem", "slowed", "reverb", "drift", "gym", "workout", "tokyophile", "brazilian"],
+  ["chill", "lofi", "lo-fi", "sad", "acoustic", "indie", "ambient"],
+  ["pop", "taylor swift", "justin bieber", "dua lipa", "the weeknd", "ariana grande", "ed sheeran"],
+  ["party", "dance", "edm", "club", "dj"],
+];
+
+function extractFeelTokens(text) {
+  const low = String(text || "").toLowerCase();
+  const feels = new Set();
+  for (const grp of FEEL_GROUPS) {
+    if (grp.some(kw => low.includes(kw))) feels.add(grp[0]);
+  }
+  return feels;
+}
+
+function findSimilarFeelPlaylist(targetSide, songRow, srcList) {
+  if (!songRow || !targetSide) return null;
+  const trackUri = songRow.dataset.id || "";
+  const songTitle = songRow.dataset.name || "Song";
+  const songArtistsRaw = songRow.dataset.artists || songRow.dataset.artist || "";
+  const songArtists = new Set(songArtistsRaw.split(",").map(s => s.trim().toLowerCase()).filter(Boolean));
+  const songAlbum = (songRow.dataset.album || "").trim().toLowerCase();
+  const srcPlRow = srcList && srcList !== "__liked__"
+    ? document.querySelector(`.pl-row[data-side="${CSS.escape(songRow.dataset.side || "")}"][data-id="${CSS.escape(srcList)}"]`)
+    : null;
+  const srcPlTitle = (srcPlRow && srcPlRow.dataset.title) || "";
+  const songFeels = extractFeelTokens(`${songTitle} ${songArtistsRaw} ${songAlbum} ${srcPlTitle}`);
+
+  let best = null;
+  document.querySelectorAll(`.pl-group[data-side="${CSS.escape(targetSide)}"]`).forEach(grp => {
+    const row = grp.querySelector('.pl-row[data-kind="playlist"]');
+    if (!row || row.dataset.owned !== "1") return;
+    const pid = row.dataset.id || "";
+    const plTitle = row.dataset.title || "";
+    if (!pid || !plTitle) return;
+    const tracks = grp.querySelectorAll("tr.track-row");
+    let alreadyIn = false;
+    const sharedArtists = new Set();
+    let sharedAlbum = false;
+    const plTextParts = [plTitle];
+    tracks.forEach(tr => {
+      if (trackUri && tr.dataset.id === trackUri) alreadyIn = true;
+      const trArtists = (tr.dataset.artists || tr.dataset.artist || "").split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
+      trArtists.forEach(a => { if (songArtists.has(a)) sharedArtists.add(a); });
+      if (songAlbum && (tr.dataset.album || "").trim().toLowerCase() === songAlbum) sharedAlbum = true;
+      plTextParts.push(tr.dataset.name || "", tr.dataset.artists || "");
+    });
+    if (alreadyIn) return;
+
+    const plFeels = extractFeelTokens(plTextParts.join(" "));
+    const sharedFeels = [...songFeels].filter(f => plFeels.has(f));
+    let score = (sharedArtists.size * 4) + (sharedFeels.length * 3) + (sharedAlbum ? 2 : 0);
+    if (score < 3) return;
+    const reason = sharedArtists.size
+      ? `Same artist (${[...sharedArtists].slice(0, 2).join(", ")})`
+      : (sharedFeels.length ? `Similar ${sharedFeels[0]} feel` : "Similar album vibe");
+    if (!best || score > best.score) {
+      best = { pid, title: plTitle, count: row.dataset.count || String(tracks.length), score, reason };
+    }
+  });
+  return best;
+}
 
 function findMatchingPlaylistRow(side, title) {
   const norm = String(title || "").trim().toLowerCase();
@@ -556,24 +624,46 @@ function findPlaylistNameConflicts(srcSide, dstSide) {
 
 function openConflictMergeModal(opts) {
   if (!conflictModal) return false;
+  const badgeEl = document.querySelector("#cfm-badge");
   const tEl = document.querySelector("#cfm-title");
   const dEl = document.querySelector("#cfm-desc");
   const vEl = document.querySelector("#cfm-visual");
+  const mergeBtn = document.querySelector("#cfm-merge-btn");
+  const altBtn = document.querySelector("#cfm-alt-btn");
+  if (badgeEl) {
+    badgeEl.textContent = opts.badge || "CONFLICT";
+    badgeEl.className = `audit-sev ${opts.badgeClass || "sev-dup"}`;
+  }
   if (tEl) tEl.textContent = opts.title || "Same playlist name found";
   if (dEl) dEl.textContent = opts.desc || "";
   if (vEl) vEl.innerHTML = opts.visualHtml || "";
+  if (mergeBtn) mergeBtn.textContent = opts.confirmLabel || "Merge new songs only";
+  if (altBtn) {
+    altBtn.hidden = !opts.onAlt;
+    altBtn.textContent = opts.altLabel || "Save to Liked Songs instead";
+  }
   pendingConflictConfirm = typeof opts.onConfirm === "function" ? opts.onConfirm : null;
+  pendingConflictAlt = typeof opts.onAlt === "function" ? opts.onAlt : null;
   conflictModal.hidden = false;
   return true;
 }
 
 if (conflictModal) {
   const cfmMerge = document.querySelector("#cfm-merge-btn");
+  const cfmAlt = document.querySelector("#cfm-alt-btn");
   const cfmCancel = document.querySelector("#cfm-cancel-btn");
-  if (cfmCancel) cfmCancel.addEventListener("click", () => { pendingConflictConfirm = null; conflictModal.hidden = true; });
+  if (cfmCancel) cfmCancel.addEventListener("click", () => { pendingConflictConfirm = null; pendingConflictAlt = null; conflictModal.hidden = true; });
   if (cfmMerge) cfmMerge.addEventListener("click", () => {
     const cb = pendingConflictConfirm;
     pendingConflictConfirm = null;
+    pendingConflictAlt = null;
+    conflictModal.hidden = true;
+    if (cb) cb();
+  });
+  if (cfmAlt) cfmAlt.addEventListener("click", () => {
+    const cb = pendingConflictAlt;
+    pendingConflictConfirm = null;
+    pendingConflictAlt = null;
     conflictModal.hidden = true;
     if (cb) cb();
   });
@@ -588,6 +678,22 @@ async function submitMove(srcSide, kind, id, targetPid, dstSide, srcList, opts) 
   const srcRow = document.querySelector(`.pl-row[data-side="${CSS.escape(srcSide)}"][data-id="${CSS.escape(id)}"], tr.track-row[data-side="${CSS.escape(srcSide)}"][data-id="${CSS.escape(id)}"]`);
   const itemTitle = (srcRow && (srcRow.dataset.title || srcRow.dataset.name)) || (kind === "playlist" ? "Playlist" : "Track");
   const already = Boolean(srcRow && srcRow.dataset.transferred === "1");
+  if (kind === "track" && (!targetPid || targetPid === "__liked__") && !(opts && opts.skipSimilarAsk)) {
+    const sim = findSimilarFeelPlaylist(targetSide, srcRow, srcList);
+    if (sim && openConflictMergeModal({
+      badge: "SIMILAR FEEL",
+      badgeClass: "sev-genre",
+      title: `Merge "${itemTitle}" into "${sim.title}"?`,
+      desc: `Existing playlist "${sim.title}" already has songs with a similar feel (${sim.reason}). Merge this song into "${sim.title}" instead of Liked Songs?`,
+      visualHtml: `<span><b>${escHtml(itemTitle)}</b></span><span class="audit-arrow">→</span><span><b>${escHtml(sim.title)}</b> (${escHtml(sim.count)} songs · ${escHtml(sim.reason)})</span>`,
+      confirmLabel: `Merge into "${sim.title}"`,
+      altLabel: "Save to Liked Songs instead",
+      onConfirm: () => submitMove(srcSide, kind, id, sim.pid, targetSide, srcList, { skipSimilarAsk: true }),
+      onAlt: () => submitMove(srcSide, kind, id, targetPid || "__liked__", targetSide, srcList, { skipSimilarAsk: true }),
+    })) {
+      return;
+    }
+  }
   if (kind === "playlist" && srcSide !== targetSide && !(opts && opts.mergeExisting)) {
     const matchRow = findMatchingPlaylistRow(targetSide, itemTitle);
     if (matchRow) {

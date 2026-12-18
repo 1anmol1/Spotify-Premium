@@ -1024,6 +1024,7 @@ class Tests(unittest.TestCase):
             home = c.post("/login", data={"password": self.passwd}).text
             self.assertIn("conflict-merge-modal", home)
             self.assertIn("Merge new songs only", home)
+            self.assertIn("Save to Liked Songs instead", home)
 
 
 if __name__=="__main__":

@@ -654,11 +654,12 @@ def dashboard_library(hub, nav):
             '</div></div></div>'
             '<div id="conflict-merge-modal" class="folder-modal" hidden>'
             '<div class="folder-modal-card" role="dialog" aria-modal="true" aria-labelledby="cfm-title">'
-            '<div class="fdm-head"><span class="audit-sev sev-dup">CONFLICT</span><strong id="cfm-title">Same playlist name found</strong></div>'
+            '<div class="fdm-head"><span id="cfm-badge" class="audit-sev sev-dup">CONFLICT</span><strong id="cfm-title">Same playlist name found</strong></div>'
             '<p id="cfm-desc" class="note"></p>'
             '<div id="cfm-visual" class="fdm-visual"></div>'
             '<div class="fdm-actions">'
             '<button type="button" id="cfm-merge-btn" class="button">Merge new songs only</button>'
+            '<button type="button" id="cfm-alt-btn" class="pill-btn sub" hidden>Save to Liked Songs instead</button>'
             '<button type="button" id="cfm-cancel-btn" class="pill-btn sub">Cancel</button>'
             '</div></div></div>'
         )
