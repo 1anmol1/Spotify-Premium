@@ -185,7 +185,7 @@ class Gate:
             now_m = time.monotonic()
             self._prune_calls_locked(now_m)
             calls_30s = sum(1 for t in self.calls if t >= now_m - 30.0)
-            gap = 1.4 if calls_30s >= 40 else (0.85 if calls_30s >= 20 else 0.55)
+            gap = 1.2 if calls_30s >= 55 else (0.6 if calls_30s >= 35 else 0.15)
             self.next = time.monotonic() + gap
             self.calls.append(now_m)
             self.total_calls += 1
@@ -197,8 +197,8 @@ class Gate:
                 if e.code == 429:
                     raw = e.read()
                     header = e.headers.get("Retry-After", "")
-                    seconds = int(header) if header.isdigit() else 3600
-                    self.until = time.time() + max(seconds, 3600 if b"QUOTA_EXCEEDED" in raw else 60)
+                    seconds = int(header) if header.isdigit() else 15
+                    self.until = time.time() + max(seconds, 3600 if b"QUOTA_EXCEEDED" in raw else 5)
                     if self.store is not None:
                         self.store.persist(self.key, self.until)
                     else:
@@ -241,7 +241,8 @@ class Spotify:
             raise ValueError("Unexpected Spotify page address")
         if method != "GET":
             self._get_cache.clear()
-        elif any(path.startswith(p) for p in ("/me?", "/me/playlists", "/me/tracks", "/me/player/devices")) or path == "/me":
+        elif (any(path.startswith(p) for p in ("/me?", "/me/playlists", "/me/tracks", "/me/player")) or path == "/me"
+              or ("/playlists/" in path and "fields=" in path)):
             cached = self._get_cache.get(url)
             if cached and cached[0] > time.monotonic():
                 return cached[1]
@@ -255,8 +256,9 @@ class Spotify:
 
             try:
                 res = GATE.request(req)
-                if method == "GET" and (any(path.startswith(p) for p in ("/me?", "/me/playlists", "/me/tracks", "/me/player/devices")) or path == "/me"):
-                    self._get_cache[url] = (time.monotonic() + 20.0, res)
+                if method == "GET" and (any(path.startswith(p) for p in ("/me?", "/me/playlists", "/me/tracks", "/me/player")) or path == "/me"
+                                        or ("/playlists/" in path and "fields=" in path)):
+                    self._get_cache[url] = (time.monotonic() + 45.0, res)
                 return res
             except HTTPError as e:
                 if e.code == 401:

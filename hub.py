@@ -251,14 +251,6 @@ class Hub:
                 sp.GATE.cancelled = True
             elif self.busy or sp.GATE.cancelled:
                 return "A task is running. Refresh before trying again."
-            elif job in ("sync", "snapshot", "merge", "transfer", "recover", "enable", "enable_target", "sync_target", "recommend", "insights", "multi_sync"):
-                if time.monotonic() < self.last_click + 15 and self.last_click:
-                    return "Wait 15 seconds between manual jobs."
-                self.last_click = time.monotonic()
-            elif job in ("move", "create_playlist", "dedupe_playlist", "add_rec", "rename_playlist", "search_catalog", "remove_pool", "audit", "audit_apply", "duo_blend"):
-                if time.monotonic() < self.last_click + 2 and self.last_click:
-                    return "Wait a moment before the next move."
-                self.last_click = time.monotonic()
             self.busy = True
             self.status = "Working…"
             self.jobs.put((job, payload))

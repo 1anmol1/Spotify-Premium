@@ -1686,10 +1686,6 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
             cid = data.get("client", root_hub.view["client"]).strip().lower()
             if not re.fullmatch("[a-f0-9]{32}",cid):
                 return message("Enter the 32-character Client ID.")
-            try:
-                sp.GATE.check()
-            except sp.StopSync as error:
-                return message(str(error), 429, nav=nav)
             state, verifier, url = sp.auth_url(cid,sp.WRITE)
             raw_mode = data.get("mode")
             mode = raw_mode if raw_mode in ("slot", "pool", "replace_active", "replace_next") else "slot"
