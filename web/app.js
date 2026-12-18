@@ -53,7 +53,7 @@ document.addEventListener("submit", event => {
     return;
   }
   const f = event.target;
-  if (f && ((f.classList && f.classList.contains("js-async-form")) || f.querySelector("button.js-async-form")) && document.querySelector("#spotify-shell")) {
+  if (f && ((f.classList && f.classList.contains("js-async-form")) || f.querySelector("button.js-async-form")) && bgDock) {
     event.preventDefault();
     enqueueFormAction(f, event.submitter);
     return;
@@ -115,27 +115,32 @@ function applyCardOverlay(q) {
 function renderBgQueue(queue, statusText, busy) {
   if (!bgDock) return;
   const items = Array.isArray(queue) ? queue : [];
+  const latest = items.length ? items[items.length - 1] : null;
+  const st = (latest && latest.status) || "";
+  const pctTxt = (latest && st === "running") ? `${latest.pct || 0}%` : (st === "queued" ? "Queued" : "");
+  const lineMsg = (latest && (st === "running" || st === "queued"))
+    ? `${latest.title || "Transfer"} — ${latest.phase || pctTxt}`
+    : (statusText || (latest && latest.message) || "");
+
   bgDock.dataset.busy = busy ? "1" : "0";
-  bgDock.hidden = !(busy || items.length || (statusText && statusText !== "Ready"));
+  bgDock.hidden = !(busy || lineMsg);
+
   const stEl = document.querySelector("#bg-status-txt");
-  if (stEl && statusText) stEl.textContent = statusText;
-  const listEl = document.querySelector("#bg-queue-list");
-  if (listEl) {
-    listEl.innerHTML = items.slice(-5).reverse().map(q => {
-      const st = q.status || "";
-      const pctTxt = st === "running" ? `${q.pct || 0}%` : (st === "queued" ? "Queued" : st.charAt(0).toUpperCase() + st.slice(1));
-      const undoHtml = (st === "queued" || q.undoable)
-        ? `<button type="button" class="pill-btn sub bg-undo-btn" data-job-id="${escHtml(q.id)}" data-tip="${st === "queued" ? "Cancel queued action" : "Undo this transfer"}">↶ Undo</button>`
-        : "";
-      return (
-        `<div class="bg-q-item st-${escHtml(st)}">` +
-        `<div class="bg-q-info"><strong>${escHtml(q.title || "Task")}</strong><small>${escHtml(q.message || q.phase || pctTxt)}</small></div>` +
-        `<div class="bg-q-act"><span class="bg-q-pct">${escHtml(pctTxt)}</span>${undoHtml}</div></div>`
-      );
-    }).join("");
+  if (stEl) stEl.textContent = lineMsg || "Ready";
+  const pctEl = document.querySelector("#bg-pct-pill");
+  if (pctEl) pctEl.textContent = pctTxt;
+  const undoSlot = document.querySelector("#bg-undo-slot");
+  if (undoSlot) {
+    undoSlot.innerHTML = (latest && (st === "queued" || latest.undoable))
+      ? `<button type="button" class="pill-btn sub bg-undo-btn" data-job-id="${escHtml(latest.id)}" data-tip="${st === "queued" ? "Cancel queued action" : "Undo this transfer"}">↶ Undo</button>`
+      : "";
   }
   clearXferOverlays();
   items.forEach(applyCardOverlay);
+}
+const bgCloseBtn = document.querySelector("#bg-close-btn");
+if (bgCloseBtn && bgDock) {
+  bgCloseBtn.addEventListener("click", () => { bgDock.hidden = true; });
 }
 
 async function refreshLibraryCanvases() {
@@ -235,10 +240,12 @@ function startBgPoller() {
       const data = await res.json();
       renderBgQueue(data.queue, data.status, data.busy);
       const liveFeed = document.querySelector("#live-feed");
+      const bridgeEl = document.querySelector(".dual-canvas .bridge");
+      if (bridgeEl) bridgeEl.classList.toggle("is-flowing", Boolean(data.busy));
       if (liveFeed && Array.isArray(data.live) && data.live.length) {
         liveFeed.innerHTML = data.live.slice().reverse().map(item =>
-          `<div class="feed-item">${item.cover ? `<img class="tcover" src="${escHtml(item.cover)}" alt="">` : '<span class="tcover fallback">♪</span>'}` +
-          `<div class="tmeta"><strong>${escHtml(item.song)}</strong><small>Added to <b>${escHtml(item.playlist)}</b></small></div>` +
+          `<div class="feed-item is-live-add">${item.cover ? `<img class="tcover" src="${escHtml(item.cover)}" alt="">` : '<span class="tcover fallback">♪</span>'}` +
+          `<div class="tmeta"><strong>${escHtml(item.song)}</strong><small><span class="live-arrow">→</span> Added to <b>${escHtml(item.playlist)}</b></small></div>` +
           `<span class="genre-pill">${escHtml(item.genre)}</span></div>`
         ).join("");
       }

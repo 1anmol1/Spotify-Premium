@@ -479,28 +479,26 @@ def render_player_bar(v, csrf):
 
 def bg_queue_dock(hub, csrf="", show_bar=False):
     items = hub.queue_items or []
-    hidden_attr = "" if (items or hub.busy or show_bar) else " hidden"
-    rows = []
-    for q in reversed(items[-5:]):
-        st = q.get("status", "")
-        undo_btn = (
-            f'<button type="button" class="pill-btn sub bg-undo-btn" data-job-id="{esc(q["id"])}" '
-            f'data-tip="{"Cancel queued action" if st == "queued" else "Undo this transfer"}">↶ Undo</button>'
-            if (st == "queued" or q.get("undoable")) else ""
-        )
-        pct_txt = f'{q.get("pct", 0)}%' if st == "running" else ("Queued" if st == "queued" else st.title())
-        rows.append(
-            f'<div class="bg-q-item st-{esc(st)}">'
-            f'<div class="bg-q-info"><strong>{esc(q.get("title", "Task"))}</strong>'
-            f'<small>{esc(q.get("message") or q.get("phase") or pct_txt)}</small></div>'
-            f'<div class="bg-q-act"><span class="bg-q-pct">{esc(pct_txt)}</span>{undo_btn}</div></div>'
-        )
+    latest = items[-1] if items else None
+    st = (latest.get("status") if latest else "") or ""
+    undo_btn = (
+        f'<button type="button" class="pill-btn sub bg-undo-btn" data-job-id="{esc(latest["id"])}" '
+        f'data-tip="{"Cancel queued action" if st == "queued" else "Undo this transfer"}">↶ Undo</button>'
+        if (latest and (st == "queued" or latest.get("undoable"))) else ""
+    )
+    pct_txt = f'{latest.get("pct", 0)}%' if (latest and st == "running") else ("Queued" if st == "queued" else "")
+    msg_txt = (latest.get("message") or latest.get("phase") or hub.status) if (latest and hub.busy) else (hub.status or "Ready")
+    hidden_attr = "" if (hub.busy or show_bar) else " hidden"
     busy_flag = '<span id="busy" hidden></span>' if hub.busy else ""
     return (
         f'<div id="bg-queue-dock" class="bg-queue-dock" data-seq="{hub.completed_seq}" '
         f'data-busy="{"1" if hub.busy else "0"}" data-csrf="{csrf}"{hidden_attr}>'
-        f'<div class="bg-dock-head"><span class="bg-dot"></span><span id="bg-status-txt" role="status">{esc(hub.status)}</span></div>'
-        f'<div id="bg-queue-list" class="bg-queue-list">{"".join(rows)}</div></div>{busy_flag}'
+        f'<span class="bg-dot"></span>'
+        f'<span id="bg-status-txt" class="bg-status-txt" role="status">{esc(msg_txt)}</span>'
+        f'<span id="bg-pct-pill" class="bg-q-pct">{esc(pct_txt)}</span>'
+        f'<span id="bg-undo-slot">{undo_btn}</span>'
+        f'<button type="button" id="bg-close-btn" class="bg-close-btn" aria-label="Dismiss">×</button>'
+        f'</div>{busy_flag}'
     )
 
 
@@ -690,9 +688,9 @@ def dashboard_genres(hub, nav):
     summary = v.get("genre_summary") or v.get("next_genre_summary") or []
     feed = hub.live_feed or []
     feed_html = "".join(
-        f'<div class="feed-item">{cover_html(item.get("cover"), "tcover")}'
+        f'<div class="feed-item is-live-add">{cover_html(item.get("cover"), "tcover")}'
         f'<div class="tmeta"><strong>{esc(item.get("song",""))}</strong>'
-        f'<small>Added to <b>{esc(item.get("playlist",""))}</b></small></div>'
+        f'<small><span class="live-arrow">→</span> Added to <b>{esc(item.get("playlist",""))}</b></small></div>'
         f'<span class="genre-pill">{esc(item.get("genre",""))}</span></div>'
         for item in reversed(feed)
     ) or "".join(
@@ -723,8 +721,8 @@ def dashboard_genres(hub, nav):
                     f'<label class="chk"><input type="checkbox" name="allow_generes" value="1" {chk_g} required> Allow creating the <b>"Generes"</b> folder group (<code>Generes · …</code>) before categorizing</label>'
                     f'<label class="chk"><input type="checkbox" name="smart" value="1" {chk_s}> Smart single-word genre matcher (includes public playlists)</label>'
                     f'<label class="chk"><input type="checkbox" name="include_playlists" value="1" {chk_p}> Also categorize songs inside my existing playlists</label>',
-                    attrs='data-tip="Requires your permission to create the Generes group before categorizing"')
-                + f(sync_act, "Categorize & sync now", '<input type="hidden" name="rules" value="__cat__">', kind="sub")
+                    attrs='class="js-async-form" data-tip="Requires your permission to create the Generes group before categorizing"')
+                + f(sync_act, "Categorize & sync now", '<input type="hidden" name="rules" value="__cat__">', kind="sub", attrs='class="js-async-form"')
                 + (f(pause_act, "Pause auto-categorize", kind="sub") if auto else "")
                 + '</details>')
 
@@ -1374,13 +1372,17 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
             if not record:
                 return message("Confirmation expired. Start again.")
             error = hub.submit("connect", record[1]) if path=="/confirm" else ""
-        elif path in ("/enable", "/enable_target"):
+        is_async = request.headers.get("x-mixport-async") == "1"
+        if path in ("/enable", "/enable_target"):
             payload = {
                 "rules": data.get("rules", ""),
                 "allow_generes": data.get("allow_generes") == "1",
                 "smart": data.get("smart") == "1",
                 "include_playlists": data.get("include_playlists") == "1",
             }
+            if is_async:
+                jid = hub.submit_queued(path[1:], payload, title="Categorize songs into Generes")
+                return JSONResponse({"ok": bool(jid), "job_id": jid, "queue": hub.queue_items, "seq": hub.completed_seq}, status_code=200 if jid else 409, headers=HEADERS)
             error = hub.submit(path[1:], payload, data.get("revision", ""))
         elif path == "/discover/search":
             error = hub.submit("search_catalog", {"q": data.get("q", "")}, data.get("revision", ""))
@@ -1404,7 +1406,6 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
             error = hub.submit("add_rec", {"uri": data.get("uri", ""), "target": data.get("target", "__liked__")}, data.get("revision", ""))
         elif path == "/discover/insights":
             error = hub.submit("insights", {"side": data.get("side", "active")}, data.get("revision", ""))
-        is_async = request.headers.get("x-mixport-async") == "1"
         if path == "/undo":
             res = await run_in_threadpool(hub.cancel_or_undo, data.get("job_id", ""))
             res["queue"] = hub.queue_items
