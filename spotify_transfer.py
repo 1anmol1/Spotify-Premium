@@ -13,8 +13,7 @@ REDIRECT = "http://127.0.0.1:8765/callback"
 SETTINGS = Path("/var/data/mixport")
 READ = "user-read-private user-read-email streaming user-library-read user-follow-read playlist-read-private playlist-read-collaborative user-top-read user-read-recently-played user-read-currently-playing user-read-playback-state user-modify-playback-state user-read-playback-position"
 WRITE = READ + " user-library-modify user-follow-modify playlist-modify-public playlist-modify-private"
-KINDS = {"track": "tracks", "album": "albums", "show": "shows", "episode": "episodes",
-         "audiobook": "audiobooks", "artist": "following"}
+KINDS = {"track": "tracks", "album": "albums", "show": "shows", "episode": "episodes", "artist": "following"}
 def persist(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, encoding="utf-8", delete=False) as f:
@@ -438,7 +437,7 @@ def preview_library(api, profile, limit=50, playlist_items=15, prev_cache=None):
         else:
             pl_tracks = []
             dup_summary = {"dup_count": 0, "diff_user_dups": 0, "diff_user_names": []}
-            if loaded < playlist_items and owner_id != "spotify":
+            if loaded < playlist_items and (owner_id == profile["id"] or p.get("collaborative")):
                 loaded += 1
                 try:
                     rows = api.call("GET", f"/playlists/{p['id']}/items?limit=25&additional_types=track,episode") or {}
@@ -497,12 +496,17 @@ def scan(api, profile, prefix, progress=None):
         if progress:
             progress(5 + int(idx * 20 / len(kinds)), f"Reading saved {endpoint}…", idx, len(kinds))
         path = f"/me/{endpoint}?limit=50" + ("&type=artist" if kind == "artist" else "")
-        for row in pages(api, path, "artists" if kind == "artist" else None):
-            uri = item_uri((row or {}).get(kind, row), [kind])
-            if uri:
-                saved[uri] = None
-            else:
-                skipped += 1
+        try:
+            for row in pages(api, path, "artists" if kind == "artist" else None):
+                uri = item_uri((row or {}).get(kind, row), [kind])
+                if uri:
+                    saved[uri] = None
+                else:
+                    skipped += 1
+        except ApiError:
+            if kind == "track":
+                raise
+            skipped += 1
     all_playlists = list(pages(api, "/me/playlists?limit=50"))
     total_pl = max(len(all_playlists), 1)
     for idx, p in enumerate(all_playlists, 1):

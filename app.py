@@ -1316,7 +1316,7 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
 <h2>2. Data Processed</h2>
 <ul>
 <li><strong>Dashboard Credentials:</strong> Admin and provisioned user email addresses. Passwords are never stored in plaintext—every user password and custom Admin password is salted (16 random bytes) and hashed with PBKDF2-HMAC-SHA256 (200,000 iterations).</li>
-<li><strong>Spotify Account &amp; Library Data:</strong> Spotify user IDs, display names, profile image URLs, saved tracks/albums/shows/episodes/audiobooks/artists, playlist metadata, playlist items, and—when authorized—Top Tracks, Top Artists, and Recently Played tracks.</li>
+<li><strong>Spotify Account &amp; Library Data:</strong> Spotify user IDs, display names, profile image URLs, saved tracks/albums/shows/episodes/artists, playlist metadata, playlist items, and—when authorized—Top Tracks, Top Artists, and Recently Played tracks.</li>
 <li><strong>Spotify Credentials:</strong> Only Spotify receives your Spotify password directly on Spotify's OAuth screen (using S256 PKCE). Mixport stores only the encrypted OAuth refresh token needed to perform your requested syncs.</li>
 </ul>
 <h2>3. Encryption &amp; Storage</h2>
