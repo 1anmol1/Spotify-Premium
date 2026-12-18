@@ -638,6 +638,15 @@ def dashboard_library(hub, nav):
             '<button type="button" id="fdm-merge-btn" class="pill-btn sub">Just Transfer / Merge</button>'
             '<button type="button" id="fdm-cancel-btn" class="pill-btn sub">Cancel</button>'
             '</div></div></div>'
+            '<div id="conflict-merge-modal" class="folder-modal" hidden>'
+            '<div class="folder-modal-card" role="dialog" aria-modal="true" aria-labelledby="cfm-title">'
+            '<div class="fdm-head"><span class="audit-sev sev-dup">CONFLICT</span><strong id="cfm-title">Same playlist name found</strong></div>'
+            '<p id="cfm-desc" class="note"></p>'
+            '<div id="cfm-visual" class="fdm-visual"></div>'
+            '<div class="fdm-actions">'
+            '<button type="button" id="cfm-merge-btn" class="button">Merge new songs only</button>'
+            '<button type="button" id="cfm-cancel-btn" class="pill-btn sub">Cancel</button>'
+            '</div></div></div>'
         )
     html += '</section>'
 
@@ -1445,6 +1454,7 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 "src_list": data.get("src_list", ""),
                 "target": data.get("target", ""),
                 "title": data.get("title", ""),
+                "merge_existing": data.get("merge_existing", ""),
             }
             if is_async:
                 jid = hub.submit_queued("move", payload, title=payload["title"] or f"Transfer {payload['kind']}")
@@ -1522,7 +1532,7 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 return JSONResponse({"ok": False, "error": err_msg}, status_code=400, headers=HEADERS) if is_async else message(err_msg, 400)
             if is_async and path in ("/sync", "/sync_target", "/transfer", "/merge"):
                 if path == "/transfer":
-                    arg_val = {"direction": data.get("direction", "forward")}
+                    arg_val = {"direction": data.get("direction", "forward"), "merge_conflicts": data.get("merge_conflicts") == "1"}
                 elif path == "/merge":
                     arg_val = {"side": data.get("side", "active"), "allow_library_mix": data.get("allow_library_mix") == "1"}
                 else:
@@ -1539,7 +1549,7 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 confirms.clear()
                 sessions.clear()
             if path == "/transfer":
-                arg_val = {"direction": data.get("direction", "forward")}
+                arg_val = {"direction": data.get("direction", "forward"), "merge_conflicts": data.get("merge_conflicts") == "1"}
             elif path == "/merge":
                 arg_val = {"side": data.get("side", "active"), "allow_library_mix": data.get("allow_library_mix") == "1"}
             else:

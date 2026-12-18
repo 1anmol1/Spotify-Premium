@@ -55,6 +55,27 @@ document.addEventListener("submit", event => {
   const f = event.target;
   if (f && ((f.classList && f.classList.contains("js-async-form")) || f.querySelector("button.js-async-form")) && bgDock) {
     event.preventDefault();
+    if (f.getAttribute("action") === "/transfer" && !f.querySelector('input[name="merge_conflicts"]')) {
+      const dir = (f.querySelector('[name="direction"]') && f.querySelector('[name="direction"]').value) || "forward";
+      const srcSide = dir === "reverse" ? "next" : "active";
+      const dstSide = dir === "reverse" ? "active" : "next";
+      const conflicts = findPlaylistNameConflicts(srcSide, dstSide);
+      if (conflicts.length && openConflictMergeModal({
+        title: `${conflicts.length} playlist name conflict${conflicts.length > 1 ? "s" : ""} found`,
+        desc: `These playlists already exist in ${dstSide === "next" ? "Account 2" : "Account 1"}. Merge only new songs into the original playlists without creating duplicates?`,
+        visualHtml: `<span><b>${escHtml(conflicts.slice(0, 3).join(", "))}${conflicts.length > 3 ? ` +${conflicts.length - 3} more` : ""}</b></span><span class="audit-arrow">→</span><span><b>Original playlists (new songs only)</b></span>`,
+        onConfirm: () => {
+          const inp = document.createElement("input");
+          inp.type = "hidden";
+          inp.name = "merge_conflicts";
+          inp.value = "1";
+          f.appendChild(inp);
+          enqueueFormAction(f, event.submitter);
+        },
+      })) {
+        return;
+      }
+    }
     enqueueFormAction(f, event.submitter);
     return;
   }
@@ -506,7 +527,59 @@ if (backPlBtn) {
 // Bidirectional Drag & Drop + Background Queue + Song Detail + Dedupe actions
 const moveForm = document.querySelector("#move-form");
 const dedupeForm = document.querySelector("#dedupe-form");
-async function submitMove(srcSide, kind, id, targetPid, dstSide, srcList) {
+const conflictModal = document.querySelector("#conflict-merge-modal");
+let pendingConflictConfirm = null;
+
+function findMatchingPlaylistRow(side, title) {
+  const norm = String(title || "").trim().toLowerCase();
+  if (!norm) return null;
+  const rows = document.querySelectorAll(`.pl-row[data-side="${CSS.escape(side)}"][data-kind="playlist"]`);
+  for (const row of rows) {
+    if (String(row.dataset.title || "").trim().toLowerCase() === norm) return row;
+  }
+  return null;
+}
+
+function findPlaylistNameConflicts(srcSide, dstSide) {
+  const dstNames = new Set();
+  document.querySelectorAll(`.pl-row[data-side="${CSS.escape(dstSide)}"][data-kind="playlist"]`).forEach(row => {
+    const n = String(row.dataset.title || "").trim().toLowerCase();
+    if (n) dstNames.add(n);
+  });
+  const conflicts = [];
+  document.querySelectorAll(`.pl-row[data-side="${CSS.escape(srcSide)}"][data-kind="playlist"]`).forEach(row => {
+    const raw = String(row.dataset.title || "").trim();
+    if (raw && dstNames.has(raw.toLowerCase())) conflicts.push(raw);
+  });
+  return conflicts;
+}
+
+function openConflictMergeModal(opts) {
+  if (!conflictModal) return false;
+  const tEl = document.querySelector("#cfm-title");
+  const dEl = document.querySelector("#cfm-desc");
+  const vEl = document.querySelector("#cfm-visual");
+  if (tEl) tEl.textContent = opts.title || "Same playlist name found";
+  if (dEl) dEl.textContent = opts.desc || "";
+  if (vEl) vEl.innerHTML = opts.visualHtml || "";
+  pendingConflictConfirm = typeof opts.onConfirm === "function" ? opts.onConfirm : null;
+  conflictModal.hidden = false;
+  return true;
+}
+
+if (conflictModal) {
+  const cfmMerge = document.querySelector("#cfm-merge-btn");
+  const cfmCancel = document.querySelector("#cfm-cancel-btn");
+  if (cfmCancel) cfmCancel.addEventListener("click", () => { pendingConflictConfirm = null; conflictModal.hidden = true; });
+  if (cfmMerge) cfmMerge.addEventListener("click", () => {
+    const cb = pendingConflictConfirm;
+    pendingConflictConfirm = null;
+    conflictModal.hidden = true;
+    if (cb) cb();
+  });
+}
+
+async function submitMove(srcSide, kind, id, targetPid, dstSide, srcList, opts) {
   if (!moveForm || !navigator.onLine || !kind || !id) return;
   const targetSide = dstSide || (srcSide === "active" ? "next" : "active");
   const direction = (srcSide === targetSide)
@@ -515,6 +588,22 @@ async function submitMove(srcSide, kind, id, targetPid, dstSide, srcList) {
   const srcRow = document.querySelector(`.pl-row[data-side="${CSS.escape(srcSide)}"][data-id="${CSS.escape(id)}"], tr.track-row[data-side="${CSS.escape(srcSide)}"][data-id="${CSS.escape(id)}"]`);
   const itemTitle = (srcRow && (srcRow.dataset.title || srcRow.dataset.name)) || (kind === "playlist" ? "Playlist" : "Track");
   const already = Boolean(srcRow && srcRow.dataset.transferred === "1");
+  if (kind === "playlist" && srcSide !== targetSide && !(opts && opts.mergeExisting)) {
+    const matchRow = findMatchingPlaylistRow(targetSide, itemTitle);
+    if (matchRow) {
+      const dstLabel = targetSide === "next" ? "Account 2" : "Account 1";
+      const dstTitle = matchRow.dataset.title || itemTitle;
+      const dstCount = matchRow.dataset.count || "0";
+      if (openConflictMergeModal({
+        title: `Playlist "${itemTitle}" already exists in ${dstLabel}`,
+        desc: `Merge only new songs from "${itemTitle}" into the existing "${dstTitle}" (${dstCount} songs) without adding a duplicate playlist?`,
+        visualHtml: `<span><b>${escHtml(itemTitle)}</b></span><span class="audit-arrow">→</span><span><b>${escHtml(dstTitle)}</b> (${escHtml(dstCount)} songs · new songs only)</span>`,
+        onConfirm: () => submitMove(srcSide, kind, id, matchRow.dataset.id || targetPid, dstSide, srcList, { mergeExisting: true }),
+      })) {
+        return;
+      }
+    }
+  }
   const csrf = (moveForm.querySelector('[name="nonce"]') && moveForm.querySelector('[name="nonce"]').value) || (bgDock && bgDock.dataset.csrf) || "";
   const rev = (moveForm.querySelector('[name="revision"]') && moveForm.querySelector('[name="revision"]').value) || "";
   const body = new URLSearchParams({
@@ -526,6 +615,7 @@ async function submitMove(srcSide, kind, id, targetPid, dstSide, srcList) {
     src_list: srcList || "",
     target: targetPid || "__liked__",
     title: itemTitle,
+    merge_existing: (opts && opts.mergeExisting) ? "1" : "",
   });
   try {
     const res = await fetch("/move", {

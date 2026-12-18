@@ -578,7 +578,11 @@ class Hub:
             _move_prog(15, "Connecting accounts…")
             src_api, _ = self.open(src_acct)
             dst_api, dst_profile = self.open(dst_acct)
-            res = sp.transfer_item(src_api, dst_api, dst_profile, kind, item_id, target_pid, progress=_move_prog)
+            res = sp.transfer_item(
+                src_api, dst_api, dst_profile, kind, item_id, target_pid,
+                progress=_move_prog,
+                allow_merge_existing=((arg or {}).get("merge_existing") != "0"),
+            )
             _move_prog(92, "Updating both canvases…")
             if kind == "playlist" and res.get("pid"):
                 cmap = d.setdefault("rev_copies" if direction == "reverse" else "copies", {})
@@ -735,6 +739,7 @@ class Hub:
             if not dest:
                 raise sp.StopSync("Connect Account 2 first.")
             direction = (arg.get("direction") if isinstance(arg, dict) else arg) or "forward"
+            merge_conflicts = bool(arg.get("merge_conflicts")) if isinstance(arg, dict) else False
             if job == "transfer" and direction == "reverse":
                 self.status = "Reading Account 2 library…"
                 src_api, src_prof = self.open(dest)
@@ -742,7 +747,7 @@ class Hub:
                 if dest["id"] != active["id"]:
                     snap = sp.scan(src_api, src_prof, dest.get("prefix") or d["prefix"], progress=self.step)
                     self.status = "Transferring Account 2 → Account 1…"
-                    sp.deliver(dst_api, dst_prof, snap, dest["id"], d.setdefault("rev_copies", {}), self.save, progress=self.step)
+                    sp.deliver(dst_api, dst_prof, snap, dest["id"], d.setdefault("rev_copies", {}), self.save, progress=self.step, merge_conflicts=merge_conflicts)
                 self.step(92, "Refreshing Account 1 & Account 2…")
                 d["preview"] = sp.preview_library(dst_api, dst_prof)
                 dest["preview"] = sp.preview_library(src_api, src_prof)
@@ -763,7 +768,7 @@ class Hub:
                     snap = sp.scan(api, current, d["prefix"], progress=self.step)
                 skipped = snap["skipped"]
                 self.status = "Adding and verifying accessible library items…"
-                sp.deliver(target, profile, snap, active["id"], d["copies"], self.save, progress=self.step)
+                sp.deliver(target, profile, snap, active["id"], d["copies"], self.save, progress=self.step, merge_conflicts=merge_conflicts)
                 if skipped:
                     d["incomplete"] = True
                     raise sp.StopSync(f"{skipped} unavailable or local items were skipped. Check both libraries. Use the separate acceptance button to finish.")

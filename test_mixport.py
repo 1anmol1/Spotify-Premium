@@ -963,6 +963,46 @@ class Tests(unittest.TestCase):
             self.assertIn("Library mix", home_after)
             self.assertIn("Update Library mix", c.get("/discover").text)
 
+    def test_same_playlist_name_conflict_merge_only_new(self):
+        self.connect("target", "b" * 32)
+        # Destination already has a playlist with the same name as "mylist" containing track("a")
+        src_name = self.old.playlists["mylist"]["name"]
+        self.new.playlists["orig_dst"] = {
+            "id": "orig_dst", "name": src_name, "description": "Original", "public": False,
+            "owner": {"id": "target"}, "songs": [track("a")], "added_by": ["target"], "snapshot_id": "1",
+        }
+        # Source "mylist" has track("a"), track("b"), track("c")
+        self.old.playlists["mylist"]["songs"] = [track("a"), track("b"), track("c")]
+
+        # 1. Single-playlist transfer without merge permission raises StopSync
+        with self.assertRaises(s.StopSync):
+            s.transfer_item(self.old, self.new, self.new.profile, "playlist", "mylist", allow_merge_existing=False)
+
+        # 2. Single-playlist transfer with allow_merge_existing=True merges ONLY missing songs into orig_dst
+        res = s.transfer_item(self.old, self.new, self.new.profile, "playlist", "mylist", allow_merge_existing=True)
+        self.assertFalse(res["created_new"])
+        self.assertEqual(res["pid"], "orig_dst")
+        self.assertEqual(self.new.playlists["orig_dst"]["songs"], [track("a"), track("b"), track("c")])
+        self.assertEqual(sum(1 for p in self.new.playlists.values() if p["name"] == src_name), 1)
+
+        # 3. Full library deliver(..., merge_conflicts=True) merges into existing same-name playlist without adding whole playlist
+        self.new.playlists["orig_dst"]["songs"] = [track("b")]
+        snap = s.scan(self.old, self.old.profile, "Mixport likes ")
+        s.deliver(self.new, self.new.profile, snap, "source", {}, lambda: None, merge_conflicts=True)
+        self.assertEqual(sum(1 for p in self.new.playlists.values() if p["name"] == src_name), 1)
+        self.assertEqual(sorted(self.new.playlists["orig_dst"]["songs"]), [track("a"), track("b"), track("c")])
+
+        # 4. Home page renders conflict merge modal
+        base = "https://example.test"
+        website = app.build(self.client, base, self.passwd, self.key, self.root)
+        website.state.hub.data = self.h.data
+        website.state.hub.open = self.h.open
+        website.state.hub.publish()
+        with TestClient(website, base_url=base, headers={"Origin": base}) as c:
+            home = c.post("/login", data={"password": self.passwd}).text
+            self.assertIn("conflict-merge-modal", home)
+            self.assertIn("Merge new songs only", home)
+
 
 if __name__=="__main__":
     unittest.main()

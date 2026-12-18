@@ -430,7 +430,7 @@ def scan(api, profile, prefix, progress=None):
     return {"saved": list(saved), "owned": owned, "skipped": skipped}
 
 
-def deliver(api, profile, snap, source, mapping, commit, progress=None):
+def deliver(api, profile, snap, source, mapping, commit, progress=None, merge_conflicts=False):
     saved_batches = list(batches(snap["saved"], 40))
     total_steps = max(len(saved_batches) + len(snap["owned"]), 1)
     step = 0
@@ -453,10 +453,10 @@ def deliver(api, profile, snap, source, mapping, commit, progress=None):
         step += 1
         if progress:
             progress(45 + int(step * 50 / total_steps), f"Copying playlist: {p['name'][:28]}…", step, total_steps)
-        copy_playlist(api, p, profile, source, destinations, mapping, commit, additive=True)
+        copy_playlist(api, p, profile, source, destinations, mapping, commit, additive=True, merge_conflicts=merge_conflicts)
 
 
-def copy_playlist(api, p, profile, source, destinations, mapping, commit, additive=False):
+def copy_playlist(api, p, profile, source, destinations, mapping, commit, additive=False, merge_conflicts=False):
     key = p["id"]
     digest = hashlib.sha256((source + "/" + key).encode()).hexdigest()[:24]
     marker = "Mixport copy " + digest
@@ -468,6 +468,22 @@ def copy_playlist(api, p, profile, source, destinations, mapping, commit, additi
             raise StopSync("Multiple unfinished copies found. Review them before resuming.")
         if matches:
             pid = matches[0]
+        elif merge_conflicts:
+            norm_name = (p.get("name") or "").strip().casefold()
+            same_name = [x["id"] for x in destinations if (x.get("name") or "").strip().casefold() == norm_name
+                         and (x.get("owner") or {}).get("id") == profile["id"]]
+            if same_name:
+                pid = same_name[0]
+                mapping[key] = pid
+                commit()
+                current = [entry(row).get("uri") for row in playlist_rows(api, pid)]
+                existing_set = set(u for u in current if u)
+                missing = [u for u in p["uris"] if u not in existing_set]
+                for group in batches(missing, 100):
+                    api.call("POST", f"/playlists/{pid}/items", {"uris": group})
+                return pid
+            created = api.call("POST", "/me/playlists", {"name": p["name"], "description": marker, "public": False})
+            pid = created["id"]
         else:
             created = api.call("POST", "/me/playlists", {"name": p["name"], "description": marker, "public": False})
             pid = created["id"]
@@ -707,7 +723,7 @@ def rename_playlist(api, profile, pid, new_name):
     return clean
 
 
-def transfer_item(src_api, dst_api, dst_profile, kind, item_id, target_pid=None, progress=None, dests=None):
+def transfer_item(src_api, dst_api, dst_profile, kind, item_id, target_pid=None, progress=None, dests=None, allow_merge_existing=True):
     """Copy a single track or playlist without creating duplicate playlists or songs."""
     if kind == "track":
         uri = item_id if item_id.startswith("spotify:") else f"spotify:track:{item_id}"
@@ -768,6 +784,8 @@ def transfer_item(src_api, dst_api, dst_profile, kind, item_id, target_pid=None,
             dests = [p for p in pages(dst_api, "/me/playlists?limit=50") if p and (p.get("owner") or {}).get("id") == dst_profile["id"]]
         match = next((p for p in dests if (p.get("name") or "").strip().casefold() == norm), None)
         if match:
+            if not allow_merge_existing:
+                raise StopSync(f"Playlist '{src_name}' already exists on destination. Confirm merging only new songs into the original playlist.")
             pid = match["id"]
             existing = set(entry(row).get("uri") for row in playlist_rows(dst_api, pid) if entry(row).get("uri"))
             missing = [u for u in src_uris if u not in existing]
