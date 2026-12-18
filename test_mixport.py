@@ -930,6 +930,39 @@ class Tests(unittest.TestCase):
             self.assertNotIn("mini-play", free_home)
             self.assertNotIn("mini-queue", free_home)
 
+    def test_library_mix_ask_and_create(self):
+        base = "https://example.test"
+        website = app.build(self.client, base, self.passwd, self.key, self.root)
+        website.state.hub.data = self.h.data
+        website.state.hub.open = self.h.open
+        website.state.hub.publish()
+        with TestClient(website, base_url=base, headers={"Origin": base}) as c:
+            c.post("/login", data={"password": self.passwd})
+            nonce = re.search(r'name="nonce" value="([^"]+)"', c.get("/").text).group(1)
+            # Without Library mix in preview, Home & Discover ask user to create it
+            home_before = c.get("/").text
+            self.assertIn("Create Library mix?", home_before)
+            self.assertIn('name="allow_library_mix"', home_before)
+            disc_before = c.get("/discover").text
+            self.assertIn("✓ Create Library mix", disc_before)
+
+            # Submitting ask_create=1 without allow_library_mix=1 is rejected
+            bad = c.post("/merge", data={"nonce": nonce, "side": "active", "ask_create": "1"}, headers={"x-mixport-async": "1"})
+            self.assertEqual(bad.status_code, 400)
+            self.assertFalse(bad.json()["ok"])
+
+            # Submitting with allow_library_mix=1 creates Library mix combining all songs and hides the prompt
+            self.h.perform("merge", {"side": "active", "allow_library_mix": True})
+            website.state.hub.data["preview"] = self.h.data["preview"]
+            website.state.hub.publish()
+            mix_pls = [p for p in self.old.playlists.values() if p["name"] == "Library mix"]
+            self.assertEqual(len(mix_pls), 1)
+            self.assertEqual(sorted(mix_pls[0]["songs"]), [track("a"), track("b"), track("c")])
+            home_after = c.get("/").text
+            self.assertNotIn("Create Library mix?", home_after)
+            self.assertIn("Library mix", home_after)
+            self.assertIn("Update Library mix", c.get("/discover").text)
+
 
 if __name__=="__main__":
     unittest.main()

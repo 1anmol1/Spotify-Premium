@@ -1016,23 +1016,47 @@ class Hub:
             d["last"] = stamp()
             return
         elif job in ("snapshot", "merge"):
-            snap = sp.scan(api, profile, d["prefix"], progress=self.step)
             if job == "snapshot":
+                snap = sp.scan(api, profile, d["prefix"], progress=self.step)
                 d["snapshot"] = {"expires": time.time()+3600, "content":snap}
                 self.status = (f"Temporary snapshot ready. {len(snap['saved'])} saved items and follows, "
                                f"{len(snap['owned'])} owned lists, {snap['skipped']} unavailable items.")
             else:
+                target_side = arg.get("side", "active") if isinstance(arg, dict) else "active"
+                if target_side == "next":
+                    target_acct = d.get("next")
+                    if not target_acct:
+                        raise sp.StopSync("Connect Account 2 first.")
+                    t_api, t_prof = _get_open("next", target_acct)
+                else:
+                    target_acct, t_api, t_prof = active, api, profile
+                snap = sp.scan(t_api, t_prof, d["prefix"], progress=self.step)
                 items = list(snap["saved"])
                 for p in snap["owned"]:
-                    if p["id"] not in d["merge"].values():
+                    if p["id"] not in d["merge"].values() and (p.get("name") or "").strip().casefold() != "library mix":
                         items.extend(p["uris"])
                 songs = list(dict.fromkeys(t for t in items if t.startswith("spotify:track:")))
                 if not songs or len(songs) > 10000:
                     raise sp.StopSync("Merge requires 1–10,000 distinct available songs.")
-                dests = [p for p in sp.pages(api, "/me/playlists?limit=50") if p and p.get("owner")]
+                dests = [p for p in sp.pages(t_api, "/me/playlists?limit=50") if p and p.get("owner")]
+                mix_key = "mix/" + target_acct["id"]
+                if mix_key not in d["merge"]:
+                    existing_mix = next((p for p in dests if (p.get("name") or "").strip().casefold() == "library mix" and (p.get("owner") or {}).get("id") == t_prof["id"]), None)
+                    if existing_mix:
+                        d["merge"][mix_key] = existing_mix["id"]
+                        self.save()
                 plan = {"id":"mix", "name":"Library mix", "description":"My combined tracks",
                         "public":False, "uris":songs}
-                sp.copy_playlist(api, plan, profile, "mix/"+active["id"], dests, d["merge"], self.save, additive=True)
+                sp.copy_playlist(t_api, plan, t_prof, mix_key, dests, d["merge"], self.save, additive=True)
+                try:
+                    prev_c = target_acct.get("preview") if target_side == "next" else d.get("preview")
+                    prev = sp.preview_library(t_api, t_prof, prev_cache=prev_c)
+                    if target_side == "next":
+                        target_acct["preview"] = prev
+                    else:
+                        d["preview"] = prev
+                except Exception as err:
+                    self.record_error("merge_preview", err)
                 self.status = f"Library mix updated from {len(songs)} unique track IDs. Manual changes are retained."
         d["last"] = stamp()
 

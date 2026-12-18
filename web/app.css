@@ -365,7 +365,7 @@ progress.progress-track::-moz-progress-bar {
   display: inline-flex; align-items: center; justify-content: center;
 }
 .chev:hover { background: var(--green); color: #000; transform: none; }
-.heart-tile, .pl-thumb, .folder-tile { width: 40px; height: 40px; border-radius: 6px; flex-shrink: 0; object-fit: cover; }
+.heart-tile, .pl-thumb, .folder-tile, .mix-tile { width: 40px; height: 40px; border-radius: 6px; flex-shrink: 0; object-fit: cover; }
 .heart-tile {
   display: inline-flex; align-items: center; justify-content: center;
   background: linear-gradient(135deg, #450af5, #8e8ee5 70%, #c4efd9); color: #fff; font-size: 16px;
@@ -374,6 +374,11 @@ progress.progress-track::-moz-progress-bar {
   display: inline-flex; align-items: center; justify-content: center;
   background: linear-gradient(135deg, #1db95433, #1a2820); border: 1px solid #2b6b40;
   color: var(--green-hi);
+}
+.mix-tile {
+  display: inline-flex; align-items: center; justify-content: center;
+  background: linear-gradient(135deg, #14b8a633, #142228); border: 1px solid #246874;
+  color: #5eead4; font-size: 18px; font-weight: 800;
 }
 .folder-group { border-color: #274a34; }
 .folder-inner {
@@ -996,7 +1001,7 @@ footer summary { margin-bottom: 8px; }
   .cs-cover, .cs-cover img, .big-cover { width: 96px; height: 96px; }
   .head-actions { width: 100%; justify-content: flex-start; }
   .pl-row { padding: 7px 6px; gap: 7px; }
-  .heart-tile, .pl-thumb, .folder-tile { width: 38px; height: 38px; }
+  .heart-tile, .pl-thumb, .folder-tile, .mix-tile { width: 38px; height: 38px; }
   .tcover { width: 34px; height: 34px; }
   .sp-table td, .sp-table th { padding: 6px 4px; }
   .w-dur { width: 40px; }

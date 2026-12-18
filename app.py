@@ -314,6 +314,22 @@ def render_canvas(side, acct, preview, csrf, rev, has_other, allow_g=False, tran
         else:
             pl_groups.append(item_html)
 
+    has_library_mix = any((p.get("name") or "").strip().casefold() == "library mix" for p in playlists)
+    mix_ask_html = ""
+    if not has_library_mix:
+        mix_ask_html = (
+            f'<div class="pl-group generes-ask mix-ask" data-group="__library_mix_ask__" data-side="{side}">'
+            f'<div class="ask-head"><span class="mix-tile" aria-hidden="true">♫</span>'
+            f'<div class="pl-meta"><strong>Create Library mix?</strong>'
+            f'<small>No Library mix found in {badge}. Combine all songs into one private playlist?</small></div></div>'
+            + form(csrf, "merge", "✓ Create Library mix",
+                   '<input type="hidden" name="revision" value="' + rev + '">'
+                   f'<input type="hidden" name="side" value="{side}"><input type="hidden" name="ask_create" value="1">'
+                   '<label class="chk"><input type="checkbox" name="allow_library_mix" value="1" required> Allow creating <b>Library mix</b> combining all songs</label>',
+                   kind="pill-btn", attrs='class="ask-form js-async-form" data-tip="Combine all your Liked Songs and playlists into one private Library mix playlist"')
+            + '</div>'
+        )
+
     if genre_pl_groups or allow_g:
         folder_create = form(
             csrf,
@@ -360,7 +376,7 @@ def render_canvas(side, acct, preview, csrf, rev, has_other, allow_g=False, tran
         f'<span class="dz-ico">＋</span><span>Drop playlist or songs here ({badge})</span></div>'
     )
     return (f'<div class="canvas drop-canvas pane-{side}" data-canvas="{side}" data-drop-side="{side}" data-drop-target="__liked__">'
-            f'{head}<div class="pane-body">{create_box}{lib_head}<div class="pl-list">{liked_group}{folder_html}{"".join(pl_groups)}</div>{drop_space}</div></div>')
+            f'{head}<div class="pane-body">{create_box}{lib_head}<div class="pl-list">{liked_group}{folder_html}{mix_ask_html}{"".join(pl_groups)}</div>{drop_space}</div></div>')
 
 
 def render_center_stage(v, csrf, has_both):
@@ -821,9 +837,18 @@ def dashboard_discover(hub, nav):
         html += '<h3>Recently Played</h3>' + render_table(ins["recent"], "recent", "active", bool(v["next"]), playable=playable)
     html += '</details>'
 
+    active_pls = (v.get("preview") or {}).get("playlists", [])
+    has_active_mix = any((p.get("name") or "").strip().casefold() == "library mix" for p in active_pls)
+    mix_btn_label = "Update Library mix" if has_active_mix else "✓ Create Library mix"
+    mix_extra = (
+        '<input type="hidden" name="side" value="active">'
+        if has_active_mix else
+        '<input type="hidden" name="side" value="active"><input type="hidden" name="ask_create" value="1">'
+        '<label class="chk"><input type="checkbox" name="allow_library_mix" value="1" required> Allow creating <b>Library mix</b> combining all songs</label>'
+    )
     html += ('<details class="acc-panel"><summary><span class="sum-arrow">▾</span> Merge Songs into Library Mix</summary>'
              '<p class="note">Combine Liked Songs and owned playlists into one private <b>Library mix</b> playlist (1–10,000 tracks, skips episodes).</p>'
-             + f("merge", "Update Library mix", attrs='data-tip="Deduplicate all track IDs into one private Library mix playlist"') + '</details>')
+             + f("merge", mix_btn_label, mix_extra, attrs='class="js-async-form" data-tip="Deduplicate all track IDs into one private Library mix playlist"') + '</details>')
     return page("Discover & Tools", html, nav=nav, active_path="/discover", player_bar=render_player_bar(v, csrf))
 
 
@@ -1492,9 +1517,17 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 return JSONResponse({"ok": bool(jid), "job_id": jid, "queue": hub.queue_items, "seq": hub.completed_seq}, status_code=200 if jid else 409, headers=HEADERS)
             error = hub.submit("drop_folder", payload, data.get("revision", ""))
         elif path in ("/transfer","/recover","/cancel","/merge","/sync","/sync_target","/pause","/pause_target","/snapshot","/erase","/accept"):
-            if is_async and path in ("/sync", "/sync_target", "/transfer"):
-                arg_val = {"direction": data.get("direction", "forward")} if path == "/transfer" else data.get("rules", "")
-                title_map = {"/sync": "Sync library", "/sync_target": "Sync Account 2", "/transfer": "Transfer library"}
+            if path == "/merge" and data.get("ask_create") == "1" and data.get("allow_library_mix") != "1":
+                err_msg = 'Allow creating "Library mix" first.'
+                return JSONResponse({"ok": False, "error": err_msg}, status_code=400, headers=HEADERS) if is_async else message(err_msg, 400)
+            if is_async and path in ("/sync", "/sync_target", "/transfer", "/merge"):
+                if path == "/transfer":
+                    arg_val = {"direction": data.get("direction", "forward")}
+                elif path == "/merge":
+                    arg_val = {"side": data.get("side", "active"), "allow_library_mix": data.get("allow_library_mix") == "1"}
+                else:
+                    arg_val = data.get("rules", "")
+                title_map = {"/sync": "Sync library", "/sync_target": "Sync Account 2", "/transfer": "Transfer library", "/merge": "Create Library mix"}
                 jid = hub.submit_queued(path[1:], arg_val, title=title_map.get(path, "Task"))
                 return JSONResponse({"ok": bool(jid), "job_id": jid, "queue": hub.queue_items, "seq": hub.completed_seq}, status_code=200 if jid else 409, headers=HEADERS)
             if path in ("/snapshot", "/recover", "/erase", "/accept") and role != "admin":
@@ -1505,7 +1538,12 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 pending.clear()
                 confirms.clear()
                 sessions.clear()
-            arg_val = {"direction": data.get("direction", "forward")} if path == "/transfer" else data.get("rules", "")
+            if path == "/transfer":
+                arg_val = {"direction": data.get("direction", "forward")}
+            elif path == "/merge":
+                arg_val = {"side": data.get("side", "active"), "allow_library_mix": data.get("allow_library_mix") == "1"}
+            else:
+                arg_val = data.get("rules", "")
             error = hub.submit(path[1:], arg_val, None if path == "/erase" else data.get("revision",""))
         else:
             return message("Unknown action.",404)
