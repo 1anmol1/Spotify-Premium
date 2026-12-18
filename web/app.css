@@ -975,7 +975,11 @@ body:has(#player-bar) .bg-queue-dock { bottom: 86px; }
 .promo-banner h3 { margin: 0 0 4px; font-size: 17px; }
 .req-card { max-width: 640px; margin: 16px auto; }
 .req-form { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
-.req-row { align-items: flex-start; gap: 12px; }
+.req-row { align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.req-info { flex: 1; min-width: 220px; }
+.req-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.req-approve-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0; }
+.req-approve-form .auth-pass-wrap { margin-bottom: 0; min-width: 190px; }
 
 .scroll-top-btn {
   position: fixed;
@@ -1024,7 +1028,11 @@ body:has(#player-bar) .promo-pills { display: flex; flex-wrap: wrap; gap: 8px; m
 .promo-banner h3 { margin: 0 0 4px; font-size: 17px; }
 .req-card { max-width: 640px; margin: 16px auto; }
 .req-form { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
-.req-row { align-items: flex-start; gap: 12px; }
+.req-row { align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.req-info { flex: 1; min-width: 220px; }
+.req-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.req-approve-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0; }
+.req-approve-form .auth-pass-wrap { margin-bottom: 0; min-width: 190px; }
 
 .scroll-top-btn { bottom: 86px; }
 @media (max-width: 1079px) {
@@ -1053,7 +1061,11 @@ body:has(#player-bar) .promo-pills { display: flex; flex-wrap: wrap; gap: 8px; m
 .promo-banner h3 { margin: 0 0 4px; font-size: 17px; }
 .req-card { max-width: 640px; margin: 16px auto; }
 .req-form { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
-.req-row { align-items: flex-start; gap: 12px; }
+.req-row { align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.req-info { flex: 1; min-width: 220px; }
+.req-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.req-approve-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0; }
+.req-approve-form .auth-pass-wrap { margin-bottom: 0; min-width: 190px; }
 
 .scroll-top-btn { bottom: max(16px, env(safe-area-inset-bottom)); }
 }

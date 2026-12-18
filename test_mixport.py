@@ -228,6 +228,29 @@ class Tests(unittest.TestCase):
             })
             self.assertEqual(req_post.status_code, 200)
             self.assertIn("Access request submitted", req_post.text)
+
+            # Admin sees the request in /settings, creates user directly from it with password, and sees Added Users
+            c.post("/login", data={"password": self.passwd})
+            settings_pg = c.get("/settings").text
+            self.assertIn("Pending Access Requests (1)", settings_pg)
+            self.assertIn("alex@example.com", settings_pg)
+            self.assertIn("✓ Create Account", settings_pg)
+            self.assertIn("Manage App Users (0 added)", settings_pg)
+            s_nonce = re.search(r'name="nonce" value="([^"]+)"', settings_pg).group(1)
+            s_rev = website.state.hub.view["rev"]
+            req_id = website.state.hub.view["access_requests"][0]["id"]
+            c.post("/admin/users/add", data={
+                "nonce": s_nonce, "revision": s_rev, "req_id": req_id,
+                "email": "alex@example.com", "user_password": "AlexUserPass1!",
+            })
+            for _ in range(50):
+                if "alex@example.com" in website.state.hub.view["users"]:
+                    break
+                time.sleep(.02)
+            settings_after = c.get("/settings").text
+            self.assertIn("Pending Access Requests (0)", settings_after)
+            self.assertIn("Manage App Users (1 added)", settings_after)
+            self.assertIn("alex@example.com", settings_after)
             for path in app.STATIC:
                 r=c.get("/"+path)
                 self.assertEqual(r.status_code,200)

@@ -963,8 +963,32 @@ def dashboard_settings(hub, nav):
                  '<label>Current Admin password (required)' + pw_input('name="current_password" type="password" autocomplete="current-password" required') + '</label>')
              + '</section>')
 
-    html += ('<section><h2>Admin · Manage App Users</h2>'
-             '<p>Add email and password credentials for people allowed to use Library &amp; Auto-Categorize pages. Passwords are stored salted &amp; hashed inside the encrypted vault.</p>'
+    reqs = v.get("access_requests") or []
+    req_html = "".join(
+        f'<div class="user-row req-row"><div class="req-info"><strong>{esc(r.get("full_name",""))}</strong> · <code>{esc(r.get("spotify_email",""))}</code>'
+        f'<br><small>{esc(r.get("tier","Spotify"))} · {esc(r.get("accounts_count","1"))} · {esc(r.get("submitted_at",""))}'
+        + (f' · Contact: {esc(r["contact_email"])}' if r.get("contact_email") else "")
+        + f'</small><div class="note">{esc(r.get("use_case",""))}</div></div>'
+        + '<div class="req-actions">'
+        + form(csrf, "admin/users/add", "✓ Create Account",
+               f'<input type="hidden" name="revision" value="{v["rev"]}"><input type="hidden" name="next" value="/settings">'
+               f'<input type="hidden" name="req_id" value="{esc(r.get("id",""))}">'
+               f'<input type="hidden" name="email" value="{esc(r.get("spotify_email",""))}">'
+               + pw_input('name="user_password" type="password" minlength="8" autocomplete="new-password" required placeholder="Password (min 8 chars)"'),
+               kind="pill-btn", attrs='class="req-approve-form"')
+        + form(csrf, "admin/requests/dismiss", "Dismiss",
+               f'<input type="hidden" name="revision" value="{v["rev"]}"><input type="hidden" name="next" value="/settings"><input type="hidden" name="id" value="{esc(r.get("id",""))}">',
+               kind="pill-btn sub")
+        + '</div></div>'
+        for r in reqs
+    ) or '<p class="note">No pending access requests yet.</p>'
+
+    html += (f'<section id="admin-requests-panel"><h2>Pending Access Requests ({len(reqs)})</h2>'
+             '<p class="note">Create an app user account directly from a request by entering a password, or dismiss it.</p>'
+             f'<div class="user-list">{req_html}</div></section>')
+
+    html += (f'<section id="admin-users-panel"><h2>Admin · Manage App Users ({len(users_list)} added)</h2>'
+             '<p>Add or remove email and password credentials for people allowed to use Mixport. Passwords are stored salted &amp; hashed inside the encrypted vault.</p>'
              + f("admin/users/add", "Add user account",
                  '<label>User email<input name="email" type="email" required placeholder="user@example.com"></label>'
                  '<label>User password (min 8 chars)' + pw_input('name="user_password" type="password" minlength="8" autocomplete="new-password" required') + '</label>')
@@ -980,20 +1004,6 @@ def dashboard_settings(hub, nav):
     if v["active"]:
         html += '<p class="note">Optional: prepare a 1-hour encrypted snapshot before switching apps.</p>' + f("snapshot", "Prepare temporary snapshot", kind="sub")
     html += '</section>'
-
-    reqs = v.get("access_requests") or []
-    req_html = "".join(
-        f'<div class="user-row req-row"><div><strong>{esc(r.get("full_name",""))}</strong> · <code>{esc(r.get("spotify_email",""))}</code>'
-        f'<br><small>{esc(r.get("tier","Spotify"))} · {esc(r.get("accounts_count","1"))} · {esc(r.get("submitted_at",""))}'
-        + (f' · Contact: {esc(r["contact_email"])}' if r.get("contact_email") else "")
-        + f'</small><div class="note">{esc(r.get("use_case",""))}</div></div>'
-        + form(csrf, "admin/requests/dismiss", "Dismiss",
-               f'<input type="hidden" name="revision" value="{v["rev"]}"><input type="hidden" name="next" value="/settings"><input type="hidden" name="id" value="{esc(r.get("id",""))}">',
-               kind="pill-btn sub")
-        + '</div>'
-        for r in reqs
-    ) or '<p class="note">No pending access requests yet.</p>'
-    html += f'<section id="admin-requests-panel"><h2>Pending Access Requests ({len(reqs)})</h2><p class="note">Users who submitted the public Request Access form with their Spotify name and email.</p>{req_html}</section>'
 
     html += ('<section><h2>Disconnect &amp; Erase Data (Admin Only)</h2>'
              '<p>Remove all local/database Spotify connections, user accounts, rules, snapshots, and state.</p>'
@@ -1530,6 +1540,8 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 return message("Admin login required for user management.", 403)
             if path == "/admin/users/add":
                 error = hub.submit("add_user", {"email": data.get("email", ""), "password": data.get("user_password", "")}, data.get("revision", ""))
+                if not error and data.get("req_id"):
+                    hub.dismiss_access_request(data.get("req_id", ""))
             else:
                 target_email = data.get("email", "").strip().casefold()
                 for s_id, s_val in list(sessions.items()):
