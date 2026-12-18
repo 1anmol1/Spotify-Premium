@@ -1522,6 +1522,8 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
         ticket = request.cookies.get("__Host-confirm","")
         if get:
             if path == "/status":
+                if sp.GATE and sp.GATE.until <= time.time() and (hub.status or "").startswith("Spotify request limit."):
+                    hub.status = "Ready"
                 return JSONResponse({
                     "busy": hub.busy, "status": hub.status, "progress": hub.progress,
                     "last": hub.view["last"], "live": hub.live_feed,

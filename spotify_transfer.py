@@ -3,7 +3,7 @@ from collections import Counter
 import base64, hashlib, json, os, re, secrets, tempfile, time
 from datetime import datetime, timezone
 from pathlib import Path
-from threading import Lock
+from threading import RLock
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -77,7 +77,7 @@ class StopSync(RuntimeError):
 class Gate:
     """One request stream, including the token endpoint, for this installation."""
     def __init__(self, path, store=None):
-        self.lock = Lock()
+        self.lock = RLock()
         self.path = path
         self.store = store
         self.key = path.name
@@ -99,6 +99,7 @@ class Gate:
         with self.lock:
             now_m = time.monotonic()
             now_t = time.time()
+            self._clear_expired_locked()
             self._prune_calls_locked(now_m)
             calls_30s = sum(1 for t in self.calls if t >= now_m - 30.0)
             calls_5m = len(self.calls)
@@ -138,9 +139,23 @@ class Gate:
                 "predicted_limit_at": "", "prediction": f"Safe pace ({rate_per_min}/m) · >30m safe",
             }
 
+    def _clear_expired_locked(self):
+        if self.until and self.until <= time.time():
+            self.until = 0
+            try:
+                if self.store is not None:
+                    self.store.persist(self.key, 0)
+                else:
+                    persist(self.path, 0)
+            except Exception:
+                pass
+
     def check(self):
         if self.cancelled:
             raise StopSync("Disconnecting.")
+        if self.until and self.until <= time.time():
+            with self.lock:
+                self._clear_expired_locked()
         if self.until > time.time():
             stamp = datetime.fromtimestamp(self.until, timezone.utc).strftime("%d %b %H:%M:%S UTC")
             raise StopSync("Spotify request limit. Wait until " + stamp + " before retrying.")

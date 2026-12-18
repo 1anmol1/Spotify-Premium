@@ -190,6 +190,8 @@ class Hub:
         view["hidden_audit"] = list(d.get("hidden_audit_items") or [])
         view["errors"] = list(self.errors)
         view["health_report"] = dict(self.health_report) if self.health_report else {}
+        if sp.GATE and sp.GATE.until <= time.time() and (self.status or "").startswith("Spotify request limit."):
+            self.status = "Ready"
         view["insights"] = d.get("insights") or {}
         view["incomplete"] = d.get("incomplete", False)
         view["preview"] = d.get("preview") or {}

@@ -1100,6 +1100,11 @@ class Tests(unittest.TestCase):
     def test_api_usage_prediction_and_get_cache(self):
         gate = s.Gate(self.root / "gate_test.json")
         self.assertEqual(gate.usage_stats()["status"], "ok")
+        # Expired cooldown timestamp is cleared automatically instead of lingering
+        gate.until = time.time() - 5
+        gate.check()
+        self.assertEqual(gate.until, 0)
+        self.assertEqual(gate.usage_stats()["status"], "ok")
         now_m = time.monotonic()
         gate.calls = [now_m - 1.0] * 50
         warn_stats = gate.usage_stats()
