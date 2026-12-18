@@ -1006,6 +1006,14 @@ body:has(#player-bar) .bg-queue-dock { bottom: 86px; }
 .tour-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
 .tour-card h3 { margin: 0 0 6px; font-size: 16px; }
 .tour-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.api-usage-pill {
+  display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 700; color: var(--green-hi);
+  background: #1db9541f; border: 1px solid #2b6b40;
+}
+.api-usage-pill.is-warn {
+  color: #fde68a; background: #f59e0b22; border-color: #b45309;
+}
 
 .scroll-top-btn {
   position: fixed;
@@ -1085,6 +1093,14 @@ body:has(#player-bar) .promo-pills { display: flex; flex-wrap: wrap; gap: 8px; m
 .tour-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
 .tour-card h3 { margin: 0 0 6px; font-size: 16px; }
 .tour-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.api-usage-pill {
+  display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 700; color: var(--green-hi);
+  background: #1db9541f; border: 1px solid #2b6b40;
+}
+.api-usage-pill.is-warn {
+  color: #fde68a; background: #f59e0b22; border-color: #b45309;
+}
 
 .scroll-top-btn { bottom: 86px; }
 @media (max-width: 1079px) {
@@ -1144,6 +1160,14 @@ body:has(#player-bar) .promo-pills { display: flex; flex-wrap: wrap; gap: 8px; m
 .tour-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
 .tour-card h3 { margin: 0 0 6px; font-size: 16px; }
 .tour-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.api-usage-pill {
+  display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 700; color: var(--green-hi);
+  background: #1db9541f; border: 1px solid #2b6b40;
+}
+.api-usage-pill.is-warn {
+  color: #fde68a; background: #f59e0b22; border-color: #b45309;
+}
 
 .scroll-top-btn { bottom: max(16px, env(safe-area-inset-bottom)); }
 }

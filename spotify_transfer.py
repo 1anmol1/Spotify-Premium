@@ -87,6 +87,56 @@ class Gate:
             self.until = read(path) if path.exists() else 0
         self.next = 0
         self.cancelled = False
+        self.calls = []
+        self.total_calls = 0
+
+    def _prune_calls_locked(self, now_m):
+        cutoff = now_m - 300.0
+        if self.calls and self.calls[0] < cutoff:
+            self.calls = [t for t in self.calls if t >= cutoff]
+
+    def usage_stats(self):
+        with self.lock:
+            now_m = time.monotonic()
+            now_t = time.time()
+            self._prune_calls_locked(now_m)
+            calls_30s = sum(1 for t in self.calls if t >= now_m - 30.0)
+            calls_5m = len(self.calls)
+            rate_per_min = round(max(calls_30s * 2.0, calls_5m / 5.0), 1)
+            if self.until > now_t:
+                stamp = datetime.fromtimestamp(self.until, timezone.utc).strftime("%d %b %H:%M:%S UTC")
+                return {
+                    "calls_30s": calls_30s, "calls_5m": calls_5m, "rate_per_min": rate_per_min,
+                    "total_calls": self.total_calls, "status": "limited", "eta_seconds": 0,
+                    "predicted_limit_at": stamp, "prediction": f"Rate-limited until {stamp}",
+                }
+            if calls_30s == 0 and calls_5m < 5:
+                return {
+                    "calls_30s": calls_30s, "calls_5m": calls_5m, "rate_per_min": rate_per_min,
+                    "total_calls": self.total_calls, "status": "ok", "eta_seconds": None,
+                    "predicted_limit_at": "", "prediction": "Low usage · >60m safe",
+                }
+            rate_per_sec = max(calls_30s / 30.0, calls_5m / 300.0, 0.02)
+            headroom = max(75 - calls_30s, 1)
+            eta_sec = int(headroom / rate_per_sec)
+            pred_utc = datetime.fromtimestamp(now_t + eta_sec, timezone.utc).strftime("%H:%M:%S UTC")
+            if eta_sec < 120:
+                return {
+                    "calls_30s": calls_30s, "calls_5m": calls_5m, "rate_per_min": rate_per_min,
+                    "total_calls": self.total_calls, "status": "warn", "eta_seconds": eta_sec,
+                    "predicted_limit_at": pred_utc, "prediction": f"High pace ({calls_30s}/30s) · limit ~{eta_sec}s ({pred_utc})",
+                }
+            if eta_sec < 1800:
+                return {
+                    "calls_30s": calls_30s, "calls_5m": calls_5m, "rate_per_min": rate_per_min,
+                    "total_calls": self.total_calls, "status": "warn", "eta_seconds": eta_sec,
+                    "predicted_limit_at": pred_utc, "prediction": f"Moderate pace ({rate_per_min}/m) · limit ~{max(eta_sec // 60, 1)}m ({pred_utc})",
+                }
+            return {
+                "calls_30s": calls_30s, "calls_5m": calls_5m, "rate_per_min": rate_per_min,
+                "total_calls": self.total_calls, "status": "ok", "eta_seconds": eta_sec,
+                "predicted_limit_at": "", "prediction": f"Safe pace ({rate_per_min}/m) · >30m safe",
+            }
 
     def check(self):
         if self.cancelled:
@@ -100,7 +150,13 @@ class Gate:
             self.check()
             time.sleep(max(0, self.next - time.monotonic()))
             self.check()
-            self.next = time.monotonic() + 0.55
+            now_m = time.monotonic()
+            self._prune_calls_locked(now_m)
+            calls_30s = sum(1 for t in self.calls if t >= now_m - 30.0)
+            gap = 1.4 if calls_30s >= 40 else (0.85 if calls_30s >= 20 else 0.55)
+            self.next = time.monotonic() + gap
+            self.calls.append(now_m)
+            self.total_calls += 1
             try:
                 with urlopen(req, timeout=timeout) as response:
                     raw = response.read()
@@ -136,6 +192,7 @@ class Spotify:
     def __init__(self, client, tokens, rotate=None):
         self.rotate = rotate
         self.client = client
+        self._get_cache = {}
         self.update(tokens)
 
     def update(self, tokens):
@@ -150,6 +207,12 @@ class Spotify:
         url = API + path if path.startswith("/") else path
         if not url.startswith(API + "/"):
             raise ValueError("Unexpected Spotify page address")
+        if method != "GET":
+            self._get_cache.clear()
+        elif any(path.startswith(p) for p in ("/me?", "/me/playlists", "/me/tracks", "/me/player/devices")) or path == "/me":
+            cached = self._get_cache.get(url)
+            if cached and cached[0] > time.monotonic():
+                return cached[1]
         refreshed = False
         for attempt in range(2):
             if time.monotonic() >= self.expires:
@@ -159,7 +222,10 @@ class Spotify:
                           headers={"Authorization": "Bearer " + self.access, "Content-Type": "application/json"})
 
             try:
-                return GATE.request(req)
+                res = GATE.request(req)
+                if method == "GET" and (any(path.startswith(p) for p in ("/me?", "/me/playlists", "/me/tracks", "/me/player/devices")) or path == "/me"):
+                    self._get_cache[url] = (time.monotonic() + 20.0, res)
+                return res
             except HTTPError as e:
                 if e.code == 401:
                     if refreshed:
@@ -313,7 +379,7 @@ def annotate_playlist_tracks(rows):
     return cards, {"dup_count": dup_count, "diff_user_dups": diff_user_dups, "diff_user_names": sorted(diff_users_all)}
 
 
-def preview_library(api, profile, limit=50, playlist_items=25, prev_cache=None):
+def preview_library(api, profile, limit=50, playlist_items=15, prev_cache=None):
     """Fetch cover art, counts, and playlist tracks, reusing unchanged snapshot_id caches to minimize API calls."""
     old_by_id = {pl.get("id"): pl for pl in ((prev_cache or {}).get("playlists") or []) if pl and pl.get("id")}
     playlists = []

@@ -259,6 +259,12 @@ function startBgPoller() {
       }
       if (!res.ok) return;
       const data = await res.json();
+      const apiPill = document.querySelector("#api-usage-pill");
+      if (apiPill && data.api_usage) {
+        const u = data.api_usage;
+        apiPill.textContent = `API: ${u.calls_30s || 0}/30s · ${u.prediction || "Low usage"}`;
+        apiPill.classList.toggle("is-warn", u.status && u.status !== "ok");
+      }
       renderBgQueue(data.queue, data.status, data.busy);
       const liveFeed = document.querySelector("#live-feed");
       const bridgeEl = document.querySelector(".dual-canvas .bridge");

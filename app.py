@@ -648,7 +648,10 @@ def dashboard_library(hub, nav, auto_guide=False):
     active, dest = v["active"], v["next"]
     has_both = bool(active and dest)
     active_ids, opp_active, next_ids, opp_next = _canvas_transfer_sets(v)
-    html = '<section class="stage"><div class="stage-head"><h2>Your Library · Account 1 ↔ Account 2</h2>'
+    u_stats = sp.GATE.usage_stats() if sp.GATE else {"status": "ok", "calls_30s": 0, "prediction": "Low usage · >60m safe"}
+    u_cls = " is-warn" if u_stats.get("status") != "ok" else ""
+    api_pill = f'<span id="api-usage-pill" class="api-usage-pill{u_cls}" data-tip="Live Spotify API call pace and predicted rate-limit window">API: {u_stats.get("calls_30s", 0)}/30s · {esc(u_stats.get("prediction", ""))}</span>'
+    html = '<section class="stage"><div class="stage-head"><h2>Your Library · Account 1 ↔ Account 2</h2>' + api_pill
     if has_both:
         html += '<small>Select a playlist or song to view it, or drag playlists and songs between Account 1 and Account 2.</small>'
     html += '</div><div id="spotify-shell" class="spotify-shell">'
@@ -944,10 +947,11 @@ def dashboard_settings(hub, nav):
         for u in users_list
     ) or '<p class="note">No user accounts added yet.</p>'
 
+    u_stats = sp.GATE.usage_stats() if sp.GATE else {}
     hr = v.get("health_report") or {}
     checks = hr.get("checks") or [
-        {"name": "Rate Limit Guard", "status": "warn" if sp.GATE and sp.GATE.until > time.time() else "ok",
-         "detail": f"Cooldown until {hub.view.get('backup') or 'active'}" if (sp.GATE and sp.GATE.until > time.time()) else "Ready · No 429 cooldown"},
+        {"name": "Rate Limit & Pace Prediction", "status": "warn" if (sp.GATE and sp.GATE.until > time.time()) or u_stats.get("status") == "warn" else "ok",
+         "detail": f"{u_stats.get('prediction', 'Ready')} ({u_stats.get('calls_30s', 0)} req/30s)"},
         {"name": "Developer App", "status": "ok", "detail": f"Client ID …{v['client'][-6:]} · Callback {sp.REDIRECT}"},
         {"name": "Provisioned Users & Accounts", "status": "ok", "detail": f"Users: {len(users_list)} · Multi-Account Pool: {len(v.get('pool') or [])}"},
     ]
@@ -1522,6 +1526,7 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                     "busy": hub.busy, "status": hub.status, "progress": hub.progress,
                     "last": hub.view["last"], "live": hub.live_feed,
                     "queue": hub.queue_items, "seq": hub.completed_seq,
+                    "api_usage": sp.GATE.usage_stats() if sp.GATE else {},
                 }, headers=HEADERS)
             if path == "/library_fragment":
                 v = hub.view

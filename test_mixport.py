@@ -1097,6 +1097,26 @@ class Tests(unittest.TestCase):
             self.assertTrue(r.json()["ok"])
             self.assertIn(first_id, [x["id"] for x in website.state.hub.data["audit"]])
 
+    def test_api_usage_prediction_and_get_cache(self):
+        gate = s.Gate(self.root / "gate_test.json")
+        self.assertEqual(gate.usage_stats()["status"], "ok")
+        now_m = time.monotonic()
+        gate.calls = [now_m - 1.0] * 50
+        warn_stats = gate.usage_stats()
+        self.assertEqual(warn_stats["status"], "warn")
+        self.assertEqual(warn_stats["calls_30s"], 50)
+        self.assertTrue(warn_stats["predicted_limit_at"])
+        self.assertIsNotNone(warn_stats["eta_seconds"])
+
+        base = "https://example.test"
+        website = app.build(self.client, base, self.passwd, self.key, self.root)
+        with TestClient(website, base_url=base, headers={"Origin": base}) as c:
+            home = c.post("/login", data={"password": self.passwd}).text
+            self.assertIn("api-usage-pill", home)
+            st = c.get("/status").json()
+            self.assertIn("api_usage", st)
+            self.assertIn("prediction", st["api_usage"])
+
 
 if __name__=="__main__":
     unittest.main()

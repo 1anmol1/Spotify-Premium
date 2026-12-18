@@ -1155,12 +1155,14 @@ class Hub:
             checks.append({"name": "Encrypted Storage", "status": "error", "detail": str(err)[:160]})
 
         # 2. Spotify Rate Limit & Developer App Config
+        u_stats = sp.GATE.usage_stats() if sp.GATE else {}
         if sp.GATE and sp.GATE.until > time.time():
             wait_s = int(sp.GATE.until - time.time())
-            checks.append({"name": "Spotify Rate Limit (429)", "status": "warn",
+            checks.append({"name": "Spotify Rate Limit & Pace", "status": "warn",
                            "detail": f"Cooldown active for {wait_s}s until {stamp(sp.GATE.until)}"})
         else:
-            checks.append({"name": "Spotify Rate Limit (429)", "status": "ok", "detail": "No cooldown active · API ready"})
+            checks.append({"name": "Spotify Rate Limit & Pace", "status": "ok" if u_stats.get("status", "ok") == "ok" else "warn",
+                           "detail": f"{u_stats.get('prediction', 'API ready')} · {u_stats.get('calls_30s', 0)} req/30s · {u_stats.get('total_calls', 0)} total"})
         checks.append({"name": "Developer App & Origin", "status": "ok" if origin.startswith("https://") else "warn",
                        "detail": f"Client ID …{d.get('client','')[-6:]} · Origin {origin} · Callback {sp.REDIRECT}"})
 
@@ -1198,9 +1200,18 @@ class Hub:
         acct = d.get("next") if (side == "next" and d.get("next")) else d.get("active")
         if not acct:
             return {"ok": False, "eligible": False, "active": False, "devices": [], "track": None, "message": "Connect Spotify first."}
+        cache = getattr(self, "_player_cache", None)
+        if cache is None:
+            cache = {}
+            self._player_cache = cache
+        hit = cache.get(side)
+        if hit and hit[0] > time.monotonic():
+            return hit[1]
         try:
             api, prof = self.open(acct)
-            return sp.player_state(api, profile=prof)
+            res = sp.player_state(api, profile=prof)
+            cache[side] = (time.monotonic() + 8.0, res)
+            return res
         except (sp.SignInNeeded, sp.StopSync, sp.ApiError) as err:
             return {"ok": False, "eligible": False, "active": False, "devices": [], "track": None, "message": str(err)}
 
