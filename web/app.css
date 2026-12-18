@@ -986,17 +986,17 @@ body:has(#player-bar) .bg-queue-dock { bottom: 86px; }
   padding: 10px 14px; border-radius: 999px; background: #14221a;
   border: 1px solid #2b6b40; font-size: 13px; color: var(--text);
 }
-.tour-backdrop {
-  position: fixed; inset: 0; z-index: 200;
-  background: rgba(8, 12, 10, 0.65);
+.tour-shade {
+  position: fixed; z-index: 200;
+  background: rgba(8, 12, 10, 0.66);
   backdrop-filter: blur(5px);
   -webkit-backdrop-filter: blur(5px);
 }
-.tour-focus-target {
-  position: relative;
-  z-index: 210 !important;
-  border-radius: 12px;
-  box-shadow: 0 0 0 3px var(--green-hi), 0 0 30px #1db95466 !important;
+.tour-ring {
+  position: fixed; z-index: 205; pointer-events: none;
+  border-radius: 10px;
+  border: 2px solid var(--green-hi);
+  box-shadow: 0 0 24px #1db95466;
 }
 .tour-card {
   position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 220;
@@ -1065,17 +1065,17 @@ body:has(#player-bar) .promo-pills { display: flex; flex-wrap: wrap; gap: 8px; m
   padding: 10px 14px; border-radius: 999px; background: #14221a;
   border: 1px solid #2b6b40; font-size: 13px; color: var(--text);
 }
-.tour-backdrop {
-  position: fixed; inset: 0; z-index: 200;
-  background: rgba(8, 12, 10, 0.65);
+.tour-shade {
+  position: fixed; z-index: 200;
+  background: rgba(8, 12, 10, 0.66);
   backdrop-filter: blur(5px);
   -webkit-backdrop-filter: blur(5px);
 }
-.tour-focus-target {
-  position: relative;
-  z-index: 210 !important;
-  border-radius: 12px;
-  box-shadow: 0 0 0 3px var(--green-hi), 0 0 30px #1db95466 !important;
+.tour-ring {
+  position: fixed; z-index: 205; pointer-events: none;
+  border-radius: 10px;
+  border: 2px solid var(--green-hi);
+  box-shadow: 0 0 24px #1db95466;
 }
 .tour-card {
   position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 220;
@@ -1124,17 +1124,17 @@ body:has(#player-bar) .promo-pills { display: flex; flex-wrap: wrap; gap: 8px; m
   padding: 10px 14px; border-radius: 999px; background: #14221a;
   border: 1px solid #2b6b40; font-size: 13px; color: var(--text);
 }
-.tour-backdrop {
-  position: fixed; inset: 0; z-index: 200;
-  background: rgba(8, 12, 10, 0.65);
+.tour-shade {
+  position: fixed; z-index: 200;
+  background: rgba(8, 12, 10, 0.66);
   backdrop-filter: blur(5px);
   -webkit-backdrop-filter: blur(5px);
 }
-.tour-focus-target {
-  position: relative;
-  z-index: 210 !important;
-  border-radius: 12px;
-  box-shadow: 0 0 0 3px var(--green-hi), 0 0 30px #1db95466 !important;
+.tour-ring {
+  position: fixed; z-index: 205; pointer-events: none;
+  border-radius: 10px;
+  border: 2px solid var(--green-hi);
+  box-shadow: 0 0 24px #1db95466;
 }
 .tour-card {
   position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 220;

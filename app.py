@@ -31,7 +31,7 @@ HEADERS = {"Cache-Control":"no-store", "Referrer-Policy":"same-origin", "X-Conte
 COOKIE = "__Host-mixport"
 
 
-def page(title, body, code=200, nav=None, active_path="/", auth_mode=False, player_bar=""):
+def page(title, body, code=200, nav=None, active_path="/", auth_mode=False, player_bar="", auto_tour=False):
     nav_html = ""
     if nav:
         role_badge = '<span class="role-pill is-admin">Admin</span>' if nav["role"] == "admin" else f'<span class="role-pill">{esc(nav["email"])}</span>'
@@ -64,6 +64,22 @@ def page(title, body, code=200, nav=None, active_path="/", auth_mode=False, play
             f'<nav class="top-nav" aria-label="Public navigation"><div class="nav-tabs">{pub_tabs}</div>'
             '<div class="nav-user"><a href="/login" class="pill-btn nav-link-btn">Sign in</a></div></nav>'
         )
+    tour_html = ""
+    if nav and not auth_mode:
+        auto_flag = "1" if auto_tour else "0"
+        tour_html = (
+            '<div id="tour-shade-top" class="tour-shade" hidden></div>'
+            '<div id="tour-shade-bottom" class="tour-shade" hidden></div>'
+            '<div id="tour-shade-left" class="tour-shade" hidden></div>'
+            '<div id="tour-shade-right" class="tour-shade" hidden></div>'
+            '<div id="tour-ring" class="tour-ring" hidden></div>'
+            f'<aside id="tour-card" class="tour-card" role="dialog" aria-modal="true" aria-labelledby="tour-title" data-auto-tour="{auto_flag}" data-csrf="{nav["csrf"]}" hidden>'
+            '<div class="tour-head"><span id="tour-step-lbl" class="role-tag">Step 1 of 15</span><button type="button" id="tour-skip" class="pill-btn sub">Skip</button></div>'
+            '<h3 id="tour-title">Welcome to Mixport</h3>'
+            '<p id="tour-body" class="note"></p>'
+            '<div class="tour-actions"><button type="button" id="tour-next" class="button">Next →</button></div>'
+            '</aside>'
+        )
     main_html = (
         f'<main class="auth-shell">{body}<footer class="auth-foot"><a href="/">Interactive Demo</a> · <a href="/request-access">Request Access</a> · <a href="/about">Get to know Mixport</a> · <a href="/privacy">Privacy &amp; security</a> · '
         '<a href="https://www.spotify.com/account/apps/">Manage Spotify access</a> · Mixport</footer></main>'
@@ -71,6 +87,7 @@ def page(title, body, code=200, nav=None, active_path="/", auth_mode=False, play
         f'<main><header><a href="/" class="brand"><img src="/icon-192.png" width="38" height="38" alt="">Mixport</a>'
         f'<div class="hdr-right"><a href="/" class="home-pill" data-tip="Home">⌂</a><button id="install" hidden>Install App</button></div></header>{nav_html}<div id="network" hidden>Offline · reconnect before making changes</div>'
         f'<h1 class="page-title">{esc(title)}</h1>{body}{player_bar}'
+        f'{tour_html}'
         '<button type="button" id="scroll-top-btn" class="scroll-top-btn" hidden aria-label="Scroll to top" data-tip="Scroll to top">↑</button>'
         '<footer><a href="/about">Get to know Mixport</a> · <a href="/privacy">Privacy &amp; security</a> · <a href="https://www.spotify.com/account/apps/">Manage Spotify access</a>'
         '<details><summary>Install Mixport as an app</summary>Android · Chrome menu → Add to Home screen → Install.'
@@ -730,17 +747,7 @@ def dashboard_library(hub, nav, auto_guide=False):
                  '<input type="hidden" name="side" value="active">'
                  '<input type="hidden" name="pid" value="">'
                  '<input type="hidden" name="uri" value=""></form>')
-    auto_flag = "1" if (auto_guide or not v.get("tour_done")) else "0"
-    html += (
-        '<div id="tour-backdrop" class="tour-backdrop" hidden></div>'
-        f'<aside id="tour-card" class="tour-card" role="dialog" aria-modal="true" aria-labelledby="tour-title" data-auto-tour="{auto_flag}" data-csrf="{csrf}" hidden>'
-        '<div class="tour-head"><span id="tour-step-lbl" class="role-tag">Step 1 of 5</span><button type="button" id="tour-skip" class="pill-btn sub">Skip</button></div>'
-        '<h3 id="tour-title">Welcome to Mixport</h3>'
-        '<p id="tour-body" class="note"></p>'
-        '<div class="tour-actions"><button type="button" id="tour-next" class="button">Next →</button></div>'
-        '</aside>'
-    )
-    return page("Your library", html, nav=nav, active_path="/", player_bar=render_player_bar(v, csrf))
+    return page("Your library", html, nav=nav, active_path="/", player_bar=render_player_bar(v, csrf), auto_tour=bool(auto_guide or not v.get("tour_done")))
 
 
 def dashboard_genres(hub, nav):

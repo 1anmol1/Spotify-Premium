@@ -466,6 +466,8 @@ class Tests(unittest.TestCase):
                 self.assertNotIn("Settings &amp; Admin", ok_user.text)
                 self.assertNotIn("admin.secret@spotify.test", ok_user.text)
                 self.assertIn('data-auto-tour="1"', ok_user.text)
+                self.assertIn("tour-shade-top", ok_user.text)
+                self.assertIn("Step 1 of 15", ok_user.text)
                 self.assertIn("about-how-to-use", user_c.get("/about").text)
                 self.assertEqual(user_c.get("/genres").status_code, 200)
                 self.assertEqual(user_c.get("/settings").status_code, 403)

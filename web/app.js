@@ -1904,37 +1904,78 @@ if (scrollTopBtn) {
   });
 }
 
-// Progressive Live User Guide (blur everything except focused target + Next/Skip)
-const tourBackdrop = document.querySelector("#tour-backdrop");
+// 15-Step Progressive Live User Guide (4-panel cutout blur around exact target box)
 const tourCard = document.querySelector("#tour-card");
-if (tourBackdrop && tourCard) {
+const shadeTop = document.querySelector("#tour-shade-top");
+const shadeBot = document.querySelector("#tour-shade-bottom");
+const shadeLeft = document.querySelector("#tour-shade-left");
+const shadeRight = document.querySelector("#tour-shade-right");
+const tourRing = document.querySelector("#tour-ring");
+
+if (tourCard && shadeTop && shadeBot && shadeLeft && shadeRight && tourRing) {
   const tourTitle = document.querySelector("#tour-title");
   const tourBody = document.querySelector("#tour-body");
   const tourLbl = document.querySelector("#tour-step-lbl");
   const tourNext = document.querySelector("#tour-next");
   const tourSkip = document.querySelector("#tour-skip");
-  const steps = [
-    { sel: ".pane-active, .stage", title: "1. Account 1 & Connect Spotify", body: "Connect your Spotify account here to view Liked Songs, playlists, and your Generes folder. Click + or ↻ Sync anytime." },
-    { sel: "#center-stage", title: "2. Center Library & Track Actions", body: "Select any playlist on the left or right to browse tracks here, switch List/Compact views, sort, or transfer songs." },
-    { sel: ".pane-next, .stage", title: "3. Account 2 & Conflict-Safe Transfers", body: "Connect Account 2 to drag playlists or songs side-by-side. Same-name playlists and similar-feel songs ask before merging." },
-    { sel: ".folder-group, .generes-ask, .mix-ask, .pl-list", title: "4. Generes Folder & Library Mix", body: "Organize genre playlists inside the Generes folder and combine all your songs into one private Library mix." },
-    { sel: "#ai-audit-panel, .top-nav", title: "5. Smart Library Advisor & Tools", body: "Click ✨ Scan library to review visual suggestions (or Hide any you want kept hidden), and explore Auto-Categorize or Discover & Tools." },
-  ].filter(s => document.querySelector(s.sel));
 
-  let activeTarget = null;
+  const ALL_STEPS = [
+    { path: "/", sel: ".top-nav", title: "1. Top Navigation Bar", body: "Switch anytime between Library & Transfer, Auto-Categorize, Discover & Tools, About Mixport, and Privacy." },
+    { path: "/", sel: '.nav-tab[href="/"]', title: "2. Library & Transfer Tab", body: "This is your main Spotify workspace for managing Account 1, Account 2, and side-by-side transfers." },
+    { path: "/", sel: ".pane-active", title: "3. Account 1 Workspace", body: "View Account 1's email, subscription tier, + create playlist button, and ↻ Sync." },
+    { path: "/", sel: '.pl-group[data-group="__liked__"]', title: "4. Liked Songs", body: "Your pinned Liked Songs list. Click it to view tracks in Center Stage or drag it to Account 2." },
+    { path: "/", sel: ".folder-group, .generes-ask, .pl-list", title: "5. Generes Folder", body: "Keep single-word genre playlists organized together in one clean Generes folder." },
+    { path: "/", sel: ".mix-ask, .pl-list", title: "6. Library Mix", body: "Combine all your Liked Songs and owned playlists into one private Library mix playlist." },
+    { path: "/", sel: "#center-stage, .stage", title: "7. Center Stage & Tracklist", body: "Browse songs, sort tracks, switch between List and Compact views, export CSV, or transfer individual songs." },
+    { path: "/", sel: ".pane-next, .stage", title: "8. Account 2 & Conflict-Safe Transfers", body: "Connect Account 2 side-by-side. Same-name playlists and similar-feel songs ask before merging." },
+    { path: "/", sel: "#ai-audit-panel, .stage", title: "9. Smart Library Advisor (Scan Library)", body: "Click ✨ Scan library for visual suggestions, or click Hide to keep any suggestion hidden on future scans." },
+    { path: "/genres", sel: '.nav-tab[href="/genres"]', title: "10. Auto-Categorize Navigation", body: "Open Auto-Categorize to set up single-word genre organization for your Liked Songs and playlists." },
+    { path: "/genres", sel: "main section", title: "11. Genre Rules & Hourly Checks", body: "Enable Generes folder permissions, add custom artist rules, and watch songs categorize live." },
+    { path: "/discover", sel: '.nav-tab[href="/discover"]', title: "12. Discover & Tools Navigation", body: "Open Discover & Tools to search Spotify's catalog, find similar songs, and view Listening Insights." },
+    { path: "/discover", sel: "main section", title: "13. Catalog Search, Insights & Merge", body: "Search tracks, load Top Tracks & Recently Played, or update your combined Library mix." },
+    { path: "/about", sel: ".about-pair, .about-hero", title: "14. Visual Feature Guide", body: "Review side-by-side ditto examples of green progress sweeps, duplicate warnings, and Web Player." },
+    { path: "/about", sel: "#about-how-to-use, .about-hero", title: "15. Replay Guide Anytime", body: "Click How to use here on About Mixport anytime after signing in to replay this 15-step live guide!" },
+  ];
+
   let stepIdx = 0;
+  let activeEl = null;
 
-  const clearTarget = () => {
-    if (activeTarget) activeTarget.classList.remove("tour-focus-target");
-    activeTarget = null;
+  const setBox = (el, l, t, w, h) => {
+    el.style.left = `${Math.max(0, l)}px`;
+    el.style.top = `${Math.max(0, t)}px`;
+    el.style.width = `${Math.max(0, w)}px`;
+    el.style.height = `${Math.max(0, h)}px`;
+  };
+
+  const positionCutout = () => {
+    if (tourCard.hidden) return;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    if (!activeEl) {
+      setBox(shadeTop, 0, 0, vw, vh);
+      shadeBot.hidden = shadeLeft.hidden = shadeRight.hidden = tourRing.hidden = true;
+      return;
+    }
+    const r = activeEl.getBoundingClientRect();
+    const pad = 6;
+    const x1 = Math.max(0, Math.floor(r.left - pad));
+    const y1 = Math.max(0, Math.floor(r.top - pad));
+    const x2 = Math.min(vw, Math.ceil(r.right + pad));
+    const y2 = Math.min(vh, Math.ceil(r.bottom + pad));
+    shadeTop.hidden = shadeBot.hidden = shadeLeft.hidden = shadeRight.hidden = tourRing.hidden = false;
+    setBox(shadeTop, 0, 0, vw, y1);
+    setBox(shadeBot, 0, y2, vw, vh - y2);
+    setBox(shadeLeft, 0, y1, x1, y2 - y1);
+    setBox(shadeRight, x2, y1, vw - x2, y2 - y1);
+    setBox(tourRing, x1, y1, x2 - x1, y2 - y1);
   };
 
   const finishTour = async () => {
-    clearTarget();
-    tourBackdrop.hidden = true;
-    tourCard.hidden = true;
+    sessionStorage.removeItem("mixport_tour_step");
+    activeEl = null;
+    shadeTop.hidden = shadeBot.hidden = shadeLeft.hidden = shadeRight.hidden = tourRing.hidden = tourCard.hidden = true;
     if (window.location.search.includes("guide=1") && window.history && window.history.replaceState) {
-      window.history.replaceState({}, "", "/");
+      window.history.replaceState({}, "", window.location.pathname);
     }
     const csrf = tourCard.dataset.csrf || "";
     try {
@@ -1948,32 +1989,44 @@ if (tourBackdrop && tourCard) {
   };
 
   const showStep = idx => {
-    if (!steps.length || idx >= steps.length) {
+    if (idx >= ALL_STEPS.length) {
       finishTour();
       return;
     }
-    stepIdx = idx;
-    clearTarget();
-    const st = steps[idx];
-    const el = document.querySelector(st.sel);
-    if (el) {
-      activeTarget = el;
-      el.classList.add("tour-focus-target");
-      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    const st = ALL_STEPS[idx];
+    if (window.location.pathname !== st.path) {
+      sessionStorage.setItem("mixport_tour_step", String(idx));
+      window.location.assign(st.path);
+      return;
     }
-    if (tourLbl) tourLbl.textContent = `Step ${idx + 1} of ${steps.length}`;
+    stepIdx = idx;
+    sessionStorage.setItem("mixport_tour_step", String(idx));
+    activeEl = document.querySelector(st.sel) || document.querySelector("main");
+    if (activeEl) {
+      activeEl.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+    if (tourLbl) tourLbl.textContent = `Step ${idx + 1} of ${ALL_STEPS.length}`;
     if (tourTitle) tourTitle.textContent = st.title;
     if (tourBody) tourBody.textContent = st.body;
-    if (tourNext) tourNext.textContent = idx === steps.length - 1 ? "Finish ✓" : "Next →";
-    tourBackdrop.hidden = false;
+    if (tourNext) tourNext.textContent = idx === ALL_STEPS.length - 1 ? "Finish ✓" : "Next →";
     tourCard.hidden = false;
+    positionCutout();
+    setTimeout(positionCutout, 260);
   };
 
+  window.addEventListener("scroll", positionCutout, { passive: true });
+  window.addEventListener("resize", positionCutout, { passive: true });
   if (tourNext) tourNext.addEventListener("click", () => showStep(stepIdx + 1));
   if (tourSkip) tourSkip.addEventListener("click", () => finishTour());
 
+  const savedStep = sessionStorage.getItem("mixport_tour_step");
   const forceGuide = new URLSearchParams(window.location.search).get("guide") === "1";
-  if ((tourCard.dataset.autoTour === "1" || forceGuide) && steps.length) {
+  if (forceGuide) {
+    showStep(0);
+  } else if (savedStep !== null) {
+    const n = parseInt(savedStep, 10);
+    if (!Number.isNaN(n) && n >= 0 && n < ALL_STEPS.length) showStep(n);
+  } else if (tourCard.dataset.autoTour === "1") {
     showStep(0);
   }
 }
