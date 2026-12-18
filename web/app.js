@@ -1476,6 +1476,44 @@ if (auditSelAll) {
     auditSelAll.textContent = allChecked ? "Select all" : "Clear all";
   });
 }
+document.querySelectorAll(".mini-dedupe-audit").forEach(btn => {
+  btn.addEventListener("click", event => {
+    event.stopPropagation();
+    submitDedupeAsync(btn.dataset.dedupeSide || "active", btn.dataset.dedupePid || "", btn.dataset.dedupeUri || "__all__");
+  });
+});
+
+// Interactive Landing Demo (No login or real Spotify API required)
+const demoSandbox = document.querySelector("#demo-sandbox");
+if (demoSandbox) {
+  const demoMsg = document.querySelector("#demo-msg");
+  const demoDestCnt = document.querySelector("#demo-dest-count");
+  const demoDestPl = document.querySelector("#demo-dest-pl");
+  const demoXfer = document.querySelector("#demo-xfer");
+  const demoAvail = document.querySelector("#demo-avail");
+  const demoDupPills = document.querySelector("#demo-dup-pills");
+  const demoDupRow = document.querySelector("#demo-pl-dup");
+  demoSandbox.querySelectorAll(".demo-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const act = btn.dataset.demoAct;
+      if (act === "transfer") {
+        if (demoDestCnt) demoDestCnt.textContent = "1,240 songs";
+        if (demoAvail) demoAvail.textContent = "1,240";
+        if (demoXfer) demoXfer.textContent = "0";
+        if (demoDestPl) demoDestPl.hidden = false;
+        btn.textContent = "Transferred ✓";
+        btn.disabled = true;
+        if (demoMsg) demoMsg.textContent = "Transferred 1,030 new songs to Account 2 without duplicates. 0 original songs removed.";
+      } else if (act === "dedupe") {
+        if (demoDupPills) demoDupPills.innerHTML = '<span class="pl-prob-pill is-empty">Cleaned ✓</span>';
+        if (demoDupRow) demoDupRow.classList.remove("has-problem");
+        btn.textContent = "Removed ✓";
+        btn.disabled = true;
+        if (demoMsg) demoMsg.textContent = "Removed 2 exact ditto duplicate tracks added by different users in Roadtrip Mix.";
+      }
+    });
+  });
+}
 const poolRemoveForm = document.querySelector("#pool-remove-form");
 document.querySelectorAll(".pool-remove").forEach(btn => {
   btn.addEventListener("click", () => {

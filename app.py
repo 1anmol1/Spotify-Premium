@@ -585,14 +585,20 @@ def dashboard_library(hub, nav):
             badge_lbl = esc(item.get("badge") or "")
             arrow_html = f'<span class="audit-arrow">→</span><span class="audit-dst">{dst_lbl}</span>' if dst_lbl else ""
             badge_html = f'<span class="audit-prob">{badge_lbl}</span>' if badge_lbl else ""
+            direct_rm = (
+                f'<button type="button" class="pill-btn danger mini-dedupe-audit" data-dedupe-side="{esc(item.get("side","active"))}" '
+                f'data-dedupe-pid="{esc(item.get("pid",""))}" data-dedupe-uri="__all__" data-tip="Remove exact duplicates added by different users">✕ Remove</button>'
+                if item.get("kind") == "dedupe_all" else ""
+            )
             return (
-                f'<label class="audit-card audit-visual sev-{esc(item.get("severity", "cleanup"))}">'
+                f'<div class="audit-card audit-visual sev-{esc(item.get("severity", "cleanup"))}">'
+                f'<label class="audit-visual-lbl">'
                 f'<input class="audit-chk" type="checkbox" name="perm" value="{esc(item["id"])}" aria-label="{esc(item.get("title",""))}">'
                 f'<div class="audit-thumbs">{thumb_html}</div>'
                 f'<div class="audit-flow">'
                 f'<div class="audit-top"><span class="audit-sev">{tag}</span>{badge_html}</div>'
                 f'<div class="audit-route"><span class="audit-src">{src_lbl}</span>{arrow_html}</div>'
-                f'</div></label>'
+                f'</div></label>{direct_rm}</div>'
             )
 
         audit_cards = "".join(_render_audit_card(item) for item in audit_items)
@@ -1135,7 +1141,45 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                          '<p class="auth-hint">Leave email blank for initial Admin sign-in.</p>')
             mark_svg = '<img class="auth-mark auth-logo" src="/icon-192.png" width="54" height="54" alt="Mixport">'
             body = (
-                f'<div class="auth-card">{mark_svg}<h1 class="auth-title">Welcome back</h1>'
+                '<section class="landing-hero">'
+                '<div class="landing-brand">'
+                '<img src="/icon-192.png" width="44" height="44" class="auth-logo" alt="Mixport">'
+                '<div><span class="role-tag">Mixport · Spotify Library Workspace</span>'
+                '<h1>Your music library, organized your way.</h1></div></div>'
+                '<p class="landing-sub">Transfer your Spotify library between Account 1 and Account 2, combine playlists, review exact duplicate songs from different users, and keep your collection organized automatically.</p>'
+                '<div class="landing-cta">'
+                '<a href="#demo-sandbox" class="button">Try interactive demo</a>'
+                '<a href="#signin" class="pill-btn sub nav-link-btn">Sign in</a>'
+                '<a href="/about" class="pill-btn sub nav-link-btn">How it works</a>'
+                '</div></section>'
+                '<section id="demo-sandbox" class="demo-sandbox">'
+                '<div class="stage-head"><h2>Interactive Demo · Sample Libraries</h2>'
+                '<small>Explore transfers, duplicate cleanup, and transfer previews before signing in.</small></div>'
+                '<div class="demo-stats" id="demo-stats">'
+                '<div class="demo-stat"><span>Selected songs</span><strong id="demo-sel">1,250</strong></div>'
+                '<div class="demo-stat"><span>Already available</span><strong id="demo-avail">210</strong></div>'
+                '<div class="demo-stat"><span>Unavailable songs</span><strong id="demo-unavail">10</strong></div>'
+                '<div class="demo-stat is-mint"><span>Songs to transfer</span><strong id="demo-xfer">1,030</strong></div>'
+                '<div class="demo-stat"><span>Original removed</span><strong>0</strong></div>'
+                '</div>'
+                '<div class="demo-grid">'
+                '<div class="canvas">'
+                '<div class="canvas-head"><div class="acct-top"><span class="avatar fallback">A</span>'
+                '<div class="acct-id"><span class="role-tag">Account 1 <span class="tier-pill tier-premium">Premium</span></span><strong>alex.demo@mixport.app</strong></div></div></div>'
+                '<div class="pl-list about-mini-list">'
+                '<div class="pl-group" id="demo-pl-1"><div class="pl-row is-selected"><span class="heart-tile">' + HEART_SVG + '</span><div class="pl-meta"><strong>Liked Songs</strong><small>1,250 songs</small></div><button type="button" class="pill-btn sub demo-btn" data-demo-act="transfer">Transfer →</button></div></div>'
+                '<div class="pl-group has-problem" id="demo-pl-dup"><div class="pl-row"><span class="pl-thumb fallback">♪</span><div class="pl-meta"><strong>Roadtrip Mix</strong><small>24 songs</small><div class="pl-prob-row" id="demo-dup-pills"><span class="pl-prob-pill is-dup">⚠ 2 dup</span><span class="pl-prob-pill is-diff">⚠ Diff users</span></div></div><button type="button" class="pill-btn danger demo-btn" id="demo-rm-dup" data-demo-act="dedupe">✕ Remove dup</button></div></div>'
+                '</div></div>'
+                '<div class="canvas">'
+                '<div class="canvas-head"><div class="acct-top"><span class="avatar fallback">B</span>'
+                '<div class="acct-id"><span class="role-tag">Account 2 <span class="tier-pill tier-free">Free</span></span><strong>alex.alt@mixport.app</strong></div></div></div>'
+                '<div class="pl-list about-mini-list" id="demo-dest-list">'
+                '<div class="pl-group"><div class="pl-row"><span class="heart-tile">' + HEART_SVG + '</span><div class="pl-meta"><strong>Liked Songs</strong><small id="demo-dest-count">210 songs</small></div></div></div>'
+                '<div class="pl-group is-transferred" id="demo-dest-pl" hidden><div class="pl-row"><span class="pl-thumb fallback">♪</span><div class="pl-meta"><strong>Roadtrip Mix</strong><small>Transferred without duplicates</small></div></div></div>'
+                '</div></div></div>'
+                '<p class="note" id="demo-msg">Click <b>Transfer →</b> or <b>✕ Remove dup</b> above to preview Mixport live.</p>'
+                '</section>'
+                f'<div id="signin" class="auth-card">{mark_svg}<h1 class="auth-title">Welcome back</h1>'
                 f'<form id="login-form" class="auth-form" method="post" action="/login" data-require-email="{"1" if has_admin_email else "0"}">'
                 '<div id="auth-step-email" class="auth-step">'
                 f'<label class="auth-label" for="login-email">Email</label>'

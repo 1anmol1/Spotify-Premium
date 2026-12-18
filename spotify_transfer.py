@@ -1438,24 +1438,24 @@ def build_library_audit(active_state, dest_state=None):
                     "thumbs": [{"name": new_name, "cover": p.get("cover", "")}],
                 })
 
-        # 4. Exact ditto duplicate cleanups inside owned playlists
+        # 4. Exact ditto duplicate cleanups ONLY when added by different users
         for p in pls:
             dup_cnt = int(p.get("dup_count") or 0)
-            if not p.get("owned") or dup_cnt <= 0:
-                continue
             diff_users = p.get("diff_user_names") or []
+            if not p.get("owned") or dup_cnt <= 0 or not diff_users:
+                continue
             dup_items = [t for t in (p.get("tracks") or []) if t.get("duplicate") and t.get("name")]
             suggestions.append({
                 "id": f"dedupe:{side_key}:{p['id']}",
                 "kind": "dedupe_all",
-                "severity": "issue" if diff_users else "cleanup",
-                "tag": "DUPLICATE",
+                "severity": "issue",
+                "tag": "DIFF-USER DUPLICATE",
                 "side": side_key,
                 "pid": p["id"],
                 "cover": p.get("cover", ""),
                 "src_label": p.get("name", "Playlist"),
-                "dst_label": f"Keep 1 copy (-{dup_cnt})",
-                "badge": ("⚠ Diff users" if diff_users else f"⚠ {dup_cnt} dup"),
+                "dst_label": f"Remove {dup_cnt} ditto copy",
+                "badge": f"⚠ Diff users ({', '.join(diff_users[:2])})",
                 "title": f"Remove {dup_cnt} duplicate song(s) in '{p.get('name', 'Playlist')}' ({side_label})",
                 "detail": "",
                 "examples": [t.get("name", "") for t in dup_items[:4]],

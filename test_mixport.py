@@ -620,6 +620,8 @@ class Tests(unittest.TestCase):
         with TestClient(website, base_url=base, headers={"Origin": base}) as admin_c:
             login_pg = admin_c.get("/")
             self.assertIn("/icon-192.png", login_pg.text)
+            self.assertIn("Your music library, organized your way.", login_pg.text)
+            self.assertIn("demo-sandbox", login_pg.text)
             home = admin_c.post("/login", data={"password": self.passwd})
             self.assertIn("generes-ask", home.text)
             self.assertIn("Create Generes folder?", home.text)
@@ -847,6 +849,19 @@ class Tests(unittest.TestCase):
                     break
                 time.sleep(0.03)
             self.assertTrue(any(p["name"] == "Workout · mylist" for p in self.new.playlists.values()))
+
+            # AI / Library Advisor ONLY suggests exact duplicate removal when added by DIFFERENT users
+            same_user_state = {"id": "u1", "preview": {"playlists": [
+                {"id": "p_same", "name": "Same User Dups", "owned": True, "dup_count": 2, "diff_user_names": [], "tracks": []},
+                {"id": "p_diff", "name": "Diff User Dups", "owned": True, "dup_count": 1, "diff_user_names": ["alice", "bob"], "tracks": [{"name": "Morni", "duplicate": True}]},
+            ], "liked": []}}
+            audit_res = s.build_library_audit(same_user_state)
+            dedupe_ids = [x["id"] for x in audit_res if x["kind"] == "dedupe_all"]
+            self.assertEqual(dedupe_ids, ["dedupe:active:p_diff"])
+            website.state.hub.data["audit"] = audit_res
+            website.state.hub.publish()
+            adv_html = c.get("/").text
+            self.assertIn("mini-dedupe-audit", adv_html)
 
 
 if __name__=="__main__":
