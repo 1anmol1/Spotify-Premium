@@ -204,7 +204,10 @@ class Tests(unittest.TestCase):
             logged_out = c.get("/").text
             self.assertNotIn("Your library", logged_out)
             self.assertNotIn('id="login-form"', logged_out)
-            self.assertIn("Interactive Demo", logged_out)
+            self.assertIn("Interactive Mixport Workspace", logged_out)
+            self.assertIn("spotify-shell", logged_out)
+            self.assertIn("center-stage", logged_out)
+            self.assertIn("Screen 1", logged_out)
             self.assertIn("Why Music Listeners Use Mixport", logged_out)
             self.assertIn("/request-access", logged_out)
             login_pg = c.get("/login").text

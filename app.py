@@ -1012,14 +1012,14 @@ def dashboard_settings(hub, nav):
     return page("Settings & Admin", html, nav=nav, active_path="/settings", player_bar=render_player_bar(v, csrf))
 
 
-def dashboard_about(nav=None):
-    """Render actual ditto Mixport UI example screens side-by-side."""
+def about_screens_html():
+    """Return Mixport's visual feature walkthrough and ditto UI screens."""
     folder_svg = (
         '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">'
         '<path d="M2.5 5.2A1.7 1.7 0 0 1 4.2 3.5h3.7l1.7 1.8h6.2a1.7 1.7 0 0 1 1.7 1.7v7.8a1.7 1.7 0 0 1-1.7 1.7H4.2a1.7 1.7 0 0 1-1.7-1.7V5.2z" '
         'fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>'
     )
-    body = f"""<section class="about-hero">
+    return f"""<section class="about-hero">
 <h2>What is Mixport?</h2>
 <p>Mixport is a private, installable Spotify library workspace built on the official Spotify Web API. Transfer saved songs, playlists, albums, and follows between <b>Account 1</b> and <b>Account 2</b>, drag playlists into folders, clean exact duplicate tracks, and stream in-browser.</p>
 <div class="about-steps">
@@ -1129,7 +1129,11 @@ def dashboard_about(nav=None):
 </ul>
 <p><a class="button" href="/">Open Dashboard</a></p>
 </section>"""
-    return page("Get to Know Mixport", body, nav=nav, active_path="/about")
+
+
+def dashboard_about(nav=None):
+    """Render actual ditto Mixport UI example screens side-by-side."""
+    return page("Get to Know Mixport", about_screens_html(), nav=nav, active_path="/about")
 
 
 def build(client, origin, password, secret, directory, store=None, admin_email=""):
@@ -1206,13 +1210,18 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
             return dashboard_about(pub_nav)
 
         def render_landing_page():
+            folder_svg = (
+                '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">'
+                '<path d="M2.5 5.2A1.7 1.7 0 0 1 4.2 3.5h3.7l1.7 1.8h6.2a1.7 1.7 0 0 1 1.7 1.7v7.8a1.7 1.7 0 0 1-1.7 1.7H4.2a1.7 1.7 0 0 1-1.7-1.7V5.2z" '
+                'fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>'
+            )
             body = (
                 '<section class="landing-hero">'
                 '<div class="landing-brand">'
                 '<img src="/icon-192.png" width="52" height="52" class="auth-logo" alt="Mixport">'
                 '<div><span class="role-tag">Mixport · Personal Spotify Library Workspace</span>'
                 '<h1>Your music library, organized your way.</h1></div></div>'
-                '<p class="landing-sub">Transfer your Spotify library between Account 1 and Account 2 without duplicates, merge conflicting playlists with new songs only, organize genres into a clean <b>Generes</b> folder, combine everything into <b>Library mix</b>, and clean exact duplicate tracks.</p>'
+                '<p class="landing-sub">Experience the real Mixport 3-column Spotify workspace below: transfer between Account 1 and Account 2, merge same-name playlist conflicts with new songs only, organize your <b>Generes</b> folder, create <b>Library mix</b>, and clean exact duplicates.</p>'
                 '<div class="promo-pills">'
                 '<span class="promo-pill">✓ Official Spotify OAuth PKCE</span>'
                 '<span class="promo-pill">✓ Encrypted Vault Storage</span>'
@@ -1220,14 +1229,14 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 '<span class="promo-pill">✓ Zero Password Sharing</span>'
                 '</div>'
                 '<div class="landing-cta">'
-                '<a href="#demo-sandbox" class="button">Try Interactive Demo</a>'
+                '<a href="#demo-sandbox" class="button">Try Interactive Workspace</a>'
                 '<a href="/request-access" class="pill-btn nav-link-btn">Request Access</a>'
                 '<a href="/login" class="pill-btn sub nav-link-btn">Sign In</a>'
                 '<a href="/about" class="pill-btn sub nav-link-btn">About Mixport</a>'
                 '</div></section>'
-                '<section id="demo-sandbox" class="demo-sandbox">'
-                '<div class="stage-head"><h2>Interactive Demo · Live Sample Libraries</h2>'
-                '<small>Test transfers, same-name conflict merging, duplicate cleanup, and Library mix before requesting access.</small>'
+                '<section id="demo-sandbox" class="demo-sandbox stage">'
+                '<div class="stage-head"><h2>Interactive Mixport Workspace · Account 1 ↔ Account 2</h2>'
+                '<small>Click playlists, expand Generes, transfer songs, merge conflicts, or remove duplicates just like the live app.</small>'
                 '<button type="button" class="pill-btn sub demo-btn" id="demo-reset" data-demo-act="reset">↻ Reset Demo</button></div>'
                 '<div class="demo-stats" id="demo-stats">'
                 '<div class="demo-stat"><span>Selected songs</span><strong id="demo-sel">1,250</strong></div>'
@@ -1236,32 +1245,52 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 '<div class="demo-stat is-mint"><span>Songs to transfer</span><strong id="demo-xfer">1,030</strong></div>'
                 '<div class="demo-stat"><span>Original removed</span><strong>0</strong></div>'
                 '</div>'
-                '<div class="demo-grid">'
-                '<div class="canvas">'
+                '<div id="spotify-shell" class="spotify-shell demo-shell">'
+                '<div class="canvas drop-canvas pane-active">'
                 '<div class="canvas-head"><div class="acct-top"><span class="avatar fallback">A</span>'
-                '<div class="acct-id"><span class="role-tag">Account 1 <span class="tier-pill tier-premium">Premium</span></span><strong>alex.demo@mixport.app</strong></div></div></div>'
-                '<div class="pl-list about-mini-list">'
-                '<div class="pl-group" id="demo-pl-1"><div class="pl-row is-selected"><span class="heart-tile">' + HEART_SVG + '</span><div class="pl-meta"><strong>Liked Songs</strong><small>1,250 songs</small></div><button type="button" class="pill-btn sub demo-btn" id="demo-xfer-btn" data-demo-act="transfer">Transfer →</button></div></div>'
-                '<div class="pl-group has-problem" id="demo-pl-dup"><div class="pl-row"><span class="pl-thumb fallback">♪</span><div class="pl-meta"><strong>Roadtrip Mix</strong><small id="demo-dup-count">24 songs</small><div class="pl-prob-row" id="demo-dup-pills"><span class="pl-prob-pill is-dup">⚠ 2 dup</span><span class="pl-prob-pill is-diff">⚠ Diff users</span></div></div><button type="button" class="pill-btn danger demo-btn" id="demo-rm-dup" data-demo-act="dedupe">✕ Remove dup</button></div></div>'
-                '<div class="pl-group" id="demo-pl-conflict"><div class="pl-row"><span class="pl-thumb fallback">♪</span><div class="pl-meta"><strong>Gym Mix</strong><small>18 songs · 4 new vs Account 2</small></div><button type="button" class="pill-btn sub demo-btn" id="demo-merge-btn" data-demo-act="merge_conflict">Merge →</button></div></div>'
-                '<div class="pl-group generes-ask mix-ask" id="demo-mix-ask"><div class="ask-head"><span class="mix-tile">♫</span><div class="pl-meta"><strong>Create Library mix?</strong><small>Combine all songs into one private playlist</small></div><button type="button" class="pill-btn demo-btn" id="demo-mix-btn" data-demo-act="library_mix">✓ Create</button></div></div>'
-                '</div></div>'
-                '<div class="canvas">'
-                '<div class="canvas-head"><div class="acct-top"><span class="avatar fallback">B</span>'
-                '<div class="acct-id"><span class="role-tag">Account 2 <span class="tier-pill tier-free">Free</span></span><strong>alex.alt@mixport.app</strong></div></div></div>'
-                '<div class="pl-list about-mini-list" id="demo-dest-list">'
-                '<div class="pl-group"><div class="pl-row"><span class="heart-tile">' + HEART_SVG + '</span><div class="pl-meta"><strong>Liked Songs</strong><small id="demo-dest-count">210 songs</small></div></div></div>'
-                '<div class="pl-group" id="demo-dest-gym"><div class="pl-row"><span class="pl-thumb fallback">♪</span><div class="pl-meta"><strong>Gym Mix</strong><small id="demo-dest-gym-count">14 songs · Original</small></div></div></div>'
-                '<div class="pl-group is-transferred" id="demo-dest-pl" hidden><div class="pl-row"><span class="pl-thumb fallback">♪</span><div class="pl-meta"><strong>Roadtrip Mix</strong><small>Merged without duplicates</small></div></div></div>'
-                '<div class="pl-group is-transferred" id="demo-dest-mix" hidden><div class="pl-row"><span class="mix-tile">♫</span><div class="pl-meta"><strong>Library mix</strong><small>1,288 unique songs combined</small></div></div></div>'
+                '<div class="acct-id"><span class="role-tag">Account 1 <span class="tier-pill tier-premium">Premium</span></span><strong>alex.demo@mixport.app</strong><small>Connected Spotify</small></div></div>'
+                '<div class="head-actions"><span class="pill-btn sub change-acct-btn">⇄ Change</span><span class="pill-btn sub">↻ Sync</span></div></div>'
+                '<div class="pane-body"><div class="pl-list">'
+                '<div class="pl-group"><div class="pl-row is-selected demo-select-pl" data-demo-pl="liked"><span class="chev">▾</span><span class="heart-tile">' + HEART_SVG + '</span><div class="pl-meta"><strong>Liked Songs</strong><small>Playlist · 1,250 songs</small></div><button type="button" class="mini-move demo-btn" id="demo-xfer-btn" data-demo-act="transfer" data-tip="Transfer Liked Songs to Account 2">→</button></div></div>'
+                '<div class="pl-group folder-group" id="demo-generes-folder"><div class="pl-row demo-folder-toggle"><span class="chev" id="demo-folder-chev">▸</span><span class="folder-tile">' + folder_svg + '</span><div class="pl-meta"><strong>Generes</strong><small>Folder · 2 genre playlists</small></div></div>'
+                '<div class="inline-songs"><div class="inline-inner folder-inner">'
+                '<div class="pl-group is-genre-item"><div class="pl-row"><span class="pl-thumb fallback">♪</span><div class="pl-meta"><strong>Bollywood</strong><small>Genre · 14 songs</small></div></div></div>'
+                '<div class="pl-group is-genre-item"><div class="pl-row"><span class="pl-thumb fallback">♪</span><div class="pl-meta"><strong>Punjabi</strong><small>Genre · 9 songs</small></div></div></div>'
                 '</div></div></div>'
-                '<p class="note" id="demo-msg">Click <b>Transfer →</b>, <b>✕ Remove dup</b>, <b>Merge →</b>, or <b>✓ Create</b> above to preview Mixport live.</p>'
+                '<div class="pl-group generes-ask mix-ask" id="demo-mix-ask"><div class="ask-head"><span class="mix-tile">♫</span><div class="pl-meta"><strong>Create Library mix?</strong><small>Combine all songs into one private playlist</small></div><button type="button" class="pill-btn demo-btn" id="demo-mix-btn" data-demo-act="library_mix">✓ Create</button></div></div>'
+                '<div class="pl-group has-problem" id="demo-pl-dup"><div class="pl-row demo-select-pl" data-demo-pl="roadtrip"><span class="chev">▸</span><span class="pl-thumb fallback">♪</span><div class="pl-meta"><strong>Roadtrip Mix</strong><small id="demo-dup-count">24 songs</small><div class="pl-prob-row" id="demo-dup-pills"><span class="pl-prob-pill is-dup">⚠ 2 dup</span><span class="pl-prob-pill is-diff">⚠ Diff users</span></div></div><button type="button" class="pill-btn danger demo-btn" id="demo-rm-dup" data-demo-act="dedupe">✕ Remove</button></div></div>'
+                '<div class="pl-group" id="demo-pl-conflict"><div class="pl-row demo-select-pl" data-demo-pl="gym"><span class="chev">▸</span><span class="pl-thumb fallback">♪</span><div class="pl-meta"><strong>Gym Mix</strong><small>18 songs · 4 new vs Account 2</small></div><button type="button" class="mini-move demo-btn" id="demo-merge-btn" data-demo-act="merge_conflict" data-tip="Merge new songs into Account 2 Gym Mix">→</button></div></div>'
+                '</div><div class="canvas-dropzone"><span class="dz-ico">＋</span><span>Drop playlist or songs here (Account 1)</span></div></div></div>'
+                '<div id="center-stage" class="canvas center-stage">'
+                '<div class="center-hero"><div class="cs-cover"><span class="heart-tile big-cover">' + HEART_SVG + '</span></div>'
+                '<div class="cs-head-info"><span class="role-tag" id="demo-cs-kind">Account 1 · Liked Songs</span><h2 id="demo-cs-title">Liked Songs</h2><p class="note" id="demo-cs-meta">alex.demo@mixport.app · 1,250 songs</p></div></div>'
+                '<div class="cs-toolbar"><span class="play-btn">▶</span><span class="pill-btn sub">↻ Sync</span><span class="pill-btn sub">↓ CSV</span>'
+                '<div class="view-switch"><button type="button" class="pill-btn view-mode is-active demo-view-btn" data-demo-view="list">List</button><button type="button" class="pill-btn sub view-mode demo-view-btn" data-demo-view="compact">Compact</button></div></div>'
+                '<table class="sp-table" id="demo-cs-table"><thead><tr><th class="col-num">#</th><th class="col-title">Title</th><th class="col-alb">Album</th><th class="col-dur">◷</th><th class="col-act"></th></tr></thead><tbody>'
+                '<tr class="track-row"><td class="col-num">1</td><td class="col-title"><div class="tcell"><span class="tcover fallback">' + NOTE_SVG + '</span><div class="tmeta"><strong>Tauba Tauba</strong><small>Karan Aujla</small></div></div></td><td class="col-alb">Bad Newz</td><td class="col-dur">3:27</td><td class="col-act"><div class="act-wrap"><button type="button" class="mini-move demo-btn" id="demo-song-sim-btn" data-demo-act="similar_song" data-tip="Merge into similar-feel playlist on Account 2">→</button></div></td></tr>'
+                '<tr class="track-row"><td class="col-num">2</td><td class="col-title"><div class="tcell"><span class="tcover fallback">' + NOTE_SVG + '</span><div class="tmeta"><strong>Morni</strong><small>Badshah, Sharvi Yadav</small></div></div></td><td class="col-alb">Morni</td><td class="col-dur">2:51</td><td class="col-act"><div class="act-wrap"><span class="mini-queue">' + QUEUE_SVG + '</span></div></td></tr>'
+                '<tr class="track-row"><td class="col-num">3</td><td class="col-title"><div class="tcell"><span class="tcover fallback">' + NOTE_SVG + '</span><div class="tmeta"><strong>Montagem Sonic Ritmado 1.0</strong><small>TOKYOPHILE</small></div></div></td><td class="col-alb">Montagem</td><td class="col-dur">1:49</td><td class="col-act"><div class="act-wrap"><span class="mini-queue">' + QUEUE_SVG + '</span></div></td></tr>'
+                '</tbody></table></div>'
+                '<div class="canvas drop-canvas pane-next">'
+                '<div class="canvas-head"><div class="acct-top"><span class="avatar fallback">B</span>'
+                '<div class="acct-id"><span class="role-tag">Account 2 <span class="tier-pill tier-free">Free</span></span><strong>alex.alt@mixport.app</strong><small>Connected Spotify</small></div></div>'
+                '<div class="head-actions"><span class="pill-btn sub change-acct-btn">⇄ Change</span></div></div>'
+                '<div class="pane-body"><div class="pl-list" id="demo-dest-list">'
+                '<div class="pl-group"><div class="pl-row"><span class="chev">▸</span><span class="heart-tile">' + HEART_SVG + '</span><div class="pl-meta"><strong>Liked Songs</strong><small id="demo-dest-count">Playlist · 210 songs</small></div></div></div>'
+                '<div class="pl-group" id="demo-dest-gym"><div class="pl-row"><span class="chev">▸</span><span class="pl-thumb fallback">♪</span><div class="pl-meta"><strong>Gym Mix</strong><small id="demo-dest-gym-count">Playlist · 14 songs</small></div></div></div>'
+                '<div class="pl-group is-transferred"><div class="pl-row"><span class="chev">▸</span><span class="pl-thumb fallback">♪</span><div class="pl-meta"><strong>Late Night</strong><small>Playlist · 12 songs</small></div></div></div>'
+                '<div class="pl-group is-transferred" id="demo-dest-pl" hidden><div class="pl-row"><span class="chev">▸</span><span class="pl-thumb fallback">♪</span><div class="pl-meta"><strong>Roadtrip Mix</strong><small>Merged without duplicates</small></div></div></div>'
+                '<div class="pl-group is-transferred" id="demo-dest-mix" hidden><div class="pl-row"><span class="chev">▸</span><span class="mix-tile">♫</span><div class="pl-meta"><strong>Library mix</strong><small>1,288 unique songs combined</small></div></div></div>'
+                '</div><div class="canvas-dropzone is-over"><span class="dz-ico">＋</span><span>Drop target ready ✓</span></div></div></div>'
+                '</div>'
+                '<div class="demo-live-bar"><span class="bg-dot"></span><span id="demo-msg">Click <b>→</b> on Liked Songs, <b>✕ Remove</b> on Roadtrip Mix, <b>→</b> on Gym Mix, <b>→</b> on Tauba Tauba, or <b>✓ Create</b> Library mix.</span></div>'
                 '</section>'
-                '<section class="promo-grid-sec">'
+                + about_screens_html()
+                + '<section class="promo-grid-sec">'
                 '<h2>Why Music Listeners Use Mixport</h2>'
                 '<div class="promo-grid">'
                 '<div class="promo-card"><span class="promo-ico">⇄</span><h3>Side-by-Side Account Transfers</h3><p>Drag and drop Liked Songs or playlists between Account 1 and Account 2 with live progress, duplicate skipping, and instant Undo.</p></div>'
-                '<div class="promo-card"><span class="promo-ico">⚠</span><h3>Same-Name Conflict Merging</h3><p>When a playlist name already exists on the destination, Mixport asks first and adds only the new songs into the original playlist.</p></div>'
+                '<div class="promo-card"><span class="promo-ico">⚠</span><h3>Same-Name Conflict &amp; Feel Merging</h3><p>When a playlist name already exists or has songs with a similar feel, Mixport asks first and adds only the new songs into the original playlist.</p></div>'
                 '<div class="promo-card"><span class="promo-ico">📁</span><h3>Generes Folder &amp; Library Mix</h3><p>Auto-organize songs into single-word genre playlists inside your <b>Generes</b> folder or combine your whole library into <b>Library mix</b>.</p></div>'
                 '<div class="promo-card"><span class="promo-ico">📱</span><h3>Installable Mobile PWA</h3><p>Install Mixport on Android or iPhone home screens with background task queues, offline detection, and encrypted server storage.</p></div>'
                 '</div>'

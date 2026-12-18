@@ -1789,51 +1789,104 @@ if (demoSandbox) {
   const rmDupBtn = document.querySelector("#demo-rm-dup");
   const mergeBtn = document.querySelector("#demo-merge-btn");
   const mixBtn = document.querySelector("#demo-mix-btn");
+  const songSimBtn = document.querySelector("#demo-song-sim-btn");
   const mixAsk = document.querySelector("#demo-mix-ask");
+  const folderGrp = document.querySelector("#demo-generes-folder");
+  const folderChev = document.querySelector("#demo-folder-chev");
+  const csTitle = document.querySelector("#demo-cs-title");
+  const csKind = document.querySelector("#demo-cs-kind");
+  const csMeta = document.querySelector("#demo-cs-meta");
+  const csTable = document.querySelector("#demo-cs-table");
+
+  const folderToggle = demoSandbox.querySelector(".demo-folder-toggle");
+  if (folderToggle && folderGrp) {
+    folderToggle.addEventListener("click", () => {
+      const open = folderGrp.classList.toggle("is-open");
+      if (folderChev) folderChev.textContent = open ? "▾" : "▸";
+    });
+  }
+  demoSandbox.querySelectorAll(".demo-select-pl").forEach(row => {
+    row.addEventListener("click", event => {
+      if (event.target.closest("button")) return;
+      demoSandbox.querySelectorAll(".demo-select-pl").forEach(r => r.classList.remove("is-selected"));
+      row.classList.add("is-selected");
+      const which = row.dataset.demoPl;
+      if (which === "roadtrip") {
+        if (csKind) csKind.textContent = "Account 1 · Playlist";
+        if (csTitle) csTitle.textContent = "Roadtrip Mix";
+        if (csMeta) csMeta.textContent = "alex.demo@mixport.app · 24 songs (⚠ 2 exact duplicates)";
+      } else if (which === "gym") {
+        if (csKind) csKind.textContent = "Account 1 · Playlist";
+        if (csTitle) csTitle.textContent = "Gym Mix";
+        if (csMeta) csMeta.textContent = "alex.demo@mixport.app · 18 songs";
+      } else {
+        if (csKind) csKind.textContent = "Account 1 · Liked Songs";
+        if (csTitle) csTitle.textContent = "Liked Songs";
+        if (csMeta) csMeta.textContent = "alex.demo@mixport.app · 1,250 songs";
+      }
+    });
+  });
+  demoSandbox.querySelectorAll(".demo-view-btn").forEach(vbtn => {
+    vbtn.addEventListener("click", () => {
+      demoSandbox.querySelectorAll(".demo-view-btn").forEach(b => {
+        const active = b === vbtn;
+        b.classList.toggle("is-active", active);
+        b.classList.toggle("sub", !active);
+      });
+      if (csTable) csTable.classList.toggle("is-compact", vbtn.dataset.demoView === "compact");
+    });
+  });
   demoSandbox.querySelectorAll(".demo-btn").forEach(btn => {
-    btn.addEventListener("click", () => {
+    btn.addEventListener("click", event => {
+      event.stopPropagation();
       const act = btn.dataset.demoAct;
       if (act === "transfer") {
-        if (demoDestCnt) demoDestCnt.textContent = "1,240 songs";
+        if (demoDestCnt) demoDestCnt.textContent = "Playlist · 1,240 songs";
         if (demoAvail) demoAvail.textContent = "1,240";
         if (demoXfer) demoXfer.textContent = "0";
         if (demoDestPl) demoDestPl.hidden = false;
-        btn.textContent = "Transferred ✓";
+        btn.textContent = "✓";
         btn.disabled = true;
         if (demoMsg) demoMsg.textContent = "Transferred 1,030 new songs to Account 2 without duplicates. 0 original songs removed.";
       } else if (act === "dedupe") {
         if (demoDupPills) demoDupPills.innerHTML = '<span class="pl-prob-pill is-empty">Cleaned ✓</span>';
         if (demoDupRow) demoDupRow.classList.remove("has-problem");
         if (demoDupCnt) demoDupCnt.textContent = "22 songs";
-        btn.textContent = "Removed ✓";
+        btn.textContent = "Cleaned ✓";
         btn.disabled = true;
         if (demoMsg) demoMsg.textContent = "Removed 2 exact ditto duplicate tracks added by different users in Roadtrip Mix.";
       } else if (act === "merge_conflict") {
-        if (demoDestGym) demoDestGym.textContent = "18 songs · Merged 4 new songs only";
-        btn.textContent = "Merged ✓";
+        if (demoDestGym) demoDestGym.textContent = "Playlist · 18 songs (+4 new merged)";
+        btn.textContent = "✓";
         btn.disabled = true;
-        if (demoMsg) demoMsg.textContent = "Same-name conflict resolved: merged only the 4 new songs into Account 2's original Gym Mix without creating a duplicate playlist.";
+        if (demoMsg) demoMsg.textContent = "Same-name conflict resolved: merged only 4 new songs into Account 2's original Gym Mix without adding a duplicate playlist.";
+      } else if (act === "similar_song") {
+        if (demoDestGym) demoDestGym.textContent = "Playlist · 15 songs (Tauba Tauba merged)";
+        btn.textContent = "✓";
+        btn.disabled = true;
+        if (demoMsg) demoMsg.textContent = "Similar-feel match found: merged 'Tauba Tauba' directly into Account 2's Gym Mix.";
       } else if (act === "library_mix") {
         if (demoDestMix) demoDestMix.hidden = false;
         if (mixAsk) mixAsk.hidden = true;
         btn.disabled = true;
         if (demoMsg) demoMsg.textContent = "Created private Library mix combining 1,288 unique songs across Liked Songs and playlists.";
       } else if (act === "reset") {
-        if (demoDestCnt) demoDestCnt.textContent = "210 songs";
+        if (demoDestCnt) demoDestCnt.textContent = "Playlist · 210 songs";
         if (demoAvail) demoAvail.textContent = "210";
         if (demoXfer) demoXfer.textContent = "1,030";
         if (demoDestPl) demoDestPl.hidden = true;
-        if (demoDestGym) demoDestGym.textContent = "14 songs · Original";
+        if (demoDestGym) demoDestGym.textContent = "Playlist · 14 songs";
         if (demoDestMix) demoDestMix.hidden = true;
         if (mixAsk) mixAsk.hidden = false;
         if (demoDupCnt) demoDupCnt.textContent = "24 songs";
         if (demoDupPills) demoDupPills.innerHTML = '<span class="pl-prob-pill is-dup">⚠ 2 dup</span><span class="pl-prob-pill is-diff">⚠ Diff users</span>';
         if (demoDupRow) demoDupRow.classList.add("has-problem");
-        if (xferBtn) { xferBtn.textContent = "Transfer →"; xferBtn.disabled = false; }
-        if (rmDupBtn) { rmDupBtn.textContent = "✕ Remove dup"; rmDupBtn.disabled = false; }
-        if (mergeBtn) { mergeBtn.textContent = "Merge →"; mergeBtn.disabled = false; }
+        if (xferBtn) { xferBtn.textContent = "→"; xferBtn.disabled = false; }
+        if (rmDupBtn) { rmDupBtn.textContent = "✕ Remove"; rmDupBtn.disabled = false; }
+        if (mergeBtn) { mergeBtn.textContent = "→"; mergeBtn.disabled = false; }
+        if (songSimBtn) { songSimBtn.textContent = "→"; songSimBtn.disabled = false; }
         if (mixBtn) { mixBtn.textContent = "✓ Create"; mixBtn.disabled = false; }
-        if (demoMsg) demoMsg.textContent = "Demo reset. Click Transfer →, ✕ Remove dup, Merge →, or ✓ Create above.";
+        if (demoMsg) demoMsg.textContent = "Demo reset. Try any action in the 3-column workspace above.";
       }
     });
   });

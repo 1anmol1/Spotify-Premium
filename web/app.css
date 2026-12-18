@@ -980,6 +980,12 @@ body:has(#player-bar) .bg-queue-dock { bottom: 86px; }
 .req-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .req-approve-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0; }
 .req-approve-form .auth-pass-wrap { margin-bottom: 0; min-width: 190px; }
+.demo-shell { margin-top: 10px; }
+.demo-live-bar {
+  display: flex; align-items: center; gap: 10px; margin-top: 12px;
+  padding: 10px 14px; border-radius: 999px; background: #14221a;
+  border: 1px solid #2b6b40; font-size: 13px; color: var(--text);
+}
 
 .scroll-top-btn {
   position: fixed;
@@ -1033,6 +1039,12 @@ body:has(#player-bar) .promo-pills { display: flex; flex-wrap: wrap; gap: 8px; m
 .req-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .req-approve-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0; }
 .req-approve-form .auth-pass-wrap { margin-bottom: 0; min-width: 190px; }
+.demo-shell { margin-top: 10px; }
+.demo-live-bar {
+  display: flex; align-items: center; gap: 10px; margin-top: 12px;
+  padding: 10px 14px; border-radius: 999px; background: #14221a;
+  border: 1px solid #2b6b40; font-size: 13px; color: var(--text);
+}
 
 .scroll-top-btn { bottom: 86px; }
 @media (max-width: 1079px) {
@@ -1066,6 +1078,12 @@ body:has(#player-bar) .promo-pills { display: flex; flex-wrap: wrap; gap: 8px; m
 .req-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .req-approve-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0; }
 .req-approve-form .auth-pass-wrap { margin-bottom: 0; min-width: 190px; }
+.demo-shell { margin-top: 10px; }
+.demo-live-bar {
+  display: flex; align-items: center; gap: 10px; margin-top: 12px;
+  padding: 10px 14px; border-radius: 999px; background: #14221a;
+  border: 1px solid #2b6b40; font-size: 13px; color: var(--text);
+}
 
 .scroll-top-btn { bottom: max(16px, env(safe-area-inset-bottom)); }
 }
