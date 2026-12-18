@@ -31,7 +31,7 @@ HEADERS = {"Cache-Control":"no-store", "Referrer-Policy":"same-origin", "X-Conte
 COOKIE = "__Host-mixport"
 
 
-def page(title, body, code=200, nav=None, active_path="/", auth_mode=False, player_bar="", auto_tour=False):
+def page(title, body, code=200, nav=None, active_path="", auth_mode=False, player_bar="", auto_tour=False):
     nav_html = ""
     if nav:
         role_badge = '<span class="role-pill is-admin">Admin</span>' if nav["role"] == "admin" else f'<span class="role-pill">{esc(nav["email"])}</span>'
@@ -54,7 +54,7 @@ def page(title, body, code=200, nav=None, active_path="/", auth_mode=False, play
         pub_tabs = "".join(
             f'<a href="{p}" class="nav-tab{" is-active" if active_path == p else ""}">{label}</a>'
             for p, label in (
-                ("/", "Interactive Demo"),
+                ("/", "Home"),
                 ("/about", "About Mixport"),
                 ("/request-access", "Request Access"),
                 ("/privacy", "Privacy"),
@@ -104,8 +104,8 @@ def page(title, body, code=200, nav=None, active_path="/", auth_mode=False, play
 <body class="{'auth-body' if auth_mode else ''}">{main_html}</body></html>""", status_code=code, headers=HEADERS)
 
 
-def message(text, code=400):
-    return page("Check this step", f'<section>{esc(text)}<p><a href="/">Back to dashboard</a></p></section>', code)
+def message(text, code=400, nav=None):
+    return page("Check this step", f'<section>{esc(text)}<p><a href="/">Back to dashboard</a></p></section>', code, nav=nav, active_path="")
 
 
 def go(path="/"):
@@ -1566,7 +1566,7 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
             if path == "/login":
                 return go("/")
             if path not in ("/", "/genres", "/discover", "/settings"):
-                return message("Page unavailable.",404)
+                return message("Page unavailable.", 404, nav=nav)
             if ticket in confirms:
                 a = confirms[ticket][1]
                 show_name = a.get("email") or a["label"]
@@ -1579,7 +1579,7 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 return dashboard_discover(hub, nav)
             if path == "/settings":
                 if role != "admin":
-                    return message("Admin access only.", 403)
+                    return message("Admin access only.", 403, nav=nav)
                 return dashboard_settings(root_hub, nav)
             return dashboard_library(hub, nav, auto_guide=(request.query_params.get("guide") == "1"))
         if not secrets.compare_digest(data.get("nonce","").encode(),csrf.encode()):
@@ -1645,7 +1645,7 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
             try:
                 sp.GATE.check()
             except sp.StopSync as error:
-                return message(str(error),429)
+                return message(str(error), 429, nav=nav)
             state, verifier, url = sp.auth_url(cid,sp.WRITE)
             raw_mode = data.get("mode")
             mode = raw_mode if raw_mode in ("slot", "pool", "replace_active", "replace_next") else "slot"
@@ -1822,8 +1822,8 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 arg_val = data.get("rules", "")
             error = hub.submit(path[1:], arg_val, None if path == "/erase" else data.get("revision",""))
         else:
-            return message("Unknown action.",404)
-        return message(error,409) if error else go(next_path)
+            return message("Unknown action.", 404, nav=nav)
+        return message(error, 409, nav=nav) if error else go(next_path)
 
     app = Starlette(routes=[Route("/{path:path}",route,methods=["GET","POST"])], lifespan=lifespan)
     app.state.hub = hub
