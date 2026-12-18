@@ -1,5 +1,5 @@
 """Run one instance behind a trusted HTTPS reverse proxy."""
-import hashlib, os, re, secrets, time
+import hashlib, json, os, re, secrets, time
 from contextlib import asynccontextmanager
 from html import escape as esc
 from pathlib import Path
@@ -909,12 +909,43 @@ def dashboard_discover(hub, nav):
 
     has_both = bool(v.get("active") and v.get("next"))
     if has_both:
-        u1_uris = {t.get("uri") for t in ((v.get("preview") or {}).get("liked") or []) if t.get("uri")}
-        u2_uris = {t.get("uri") for t in ((v.get("next_preview") or {}).get("liked") or []) if t.get("uri")}
-        shared_n = len(u1_uris & u2_uris)
-        duo_note = f'<span class="duo-match-pill">❤️ {shared_n} shared Liked Songs detected</span>' if shared_n else '<span class="duo-match-pill">🎧 Ready to blend both libraries</span>'
-        duo_form = f("duo_blend", "✨ Create Shared Blend",
-                     '<label>Playlist name<input name="name" maxlength="80" value="Us · Couples Blend" placeholder="e.g. Us · Couples Blend, Besties Mix"></label>'
+        u1_liked = (v.get("preview") or {}).get("liked") or []
+        u2_liked = (v.get("next_preview") or {}).get("liked") or []
+        u1_uris = {t.get("uri") for t in u1_liked if t.get("uri")}
+        u2_uris = {t.get("uri") for t in u2_liked if t.get("uri")}
+        shared_uris = u1_uris & u2_uris
+        shared_n = len(shared_uris)
+        union_n = max(len(u1_uris | u2_uris), 1)
+        match_pct = int(round((shared_n * 100.0) / union_n))
+        u1_art = {a.strip() for t in u1_liked for a in (t.get("artists") or "").split(",") if a.strip()}
+        u2_art = {a.strip() for t in u2_liked for a in (t.get("artists") or "").split(",") if a.strip()}
+        shared_art = sorted(u1_art & u2_art)[:4]
+        art_txt = f' · Shared artists: {esc(", ".join(shared_art))}' if shared_art else ""
+        duo_note = (
+            f'<div class="duo-stats-row">'
+            f'<span class="duo-match-pill">💘 {match_pct}% Music Match · ❤️ {shared_n} shared Liked Songs{art_txt}</span>'
+            f'<button type="button" id="share-real-match" class="pill-btn sub" data-match="{match_pct}" data-shared="{shared_n}">📤 Share Match Score</button>'
+            f'</div>'
+        )
+        quiz_pool = []
+        for t in u1_liked[:4]:
+            if t.get("name"):
+                ans = "both" if t.get("uri") in shared_uris else "a1"
+                quiz_pool.append({"song": t["name"], "artist": t.get("artists", ""), "ans": ans})
+        for t in u2_liked[:4]:
+            if t.get("name") and t.get("uri") not in shared_uris:
+                quiz_pool.append({"song": t["name"], "artist": t.get("artists", ""), "ans": "a2"})
+        quiz_attr = esc(json.dumps(quiz_pool[:3])) if quiz_pool else ""
+        mood_bar = (
+            '<div class="mood-chips" aria-label="Moment presets">'
+            '<button type="button" class="pill-btn sub mood-pick-btn" data-mood-name="Date Night · Slow &amp; Cozy">🕯️ Date Night Slow</button>'
+            '<button type="button" class="pill-btn sub mood-pick-btn" data-mood-name="Besties · Weekend Party">🎉 Weekend Party</button>'
+            '<button type="button" class="pill-btn sub mood-pick-btn" data-mood-name="Late Night Drive · Us">🌙 Late Night Drive</button>'
+            '<button type="button" class="pill-btn sub mood-pick-btn" data-mood-name="Throwback · Together">💔 Throwback Hours</button>'
+            '</div>'
+        )
+        duo_form = mood_bar + f("duo_blend", "✨ Create Shared Blend",
+                     '<label>Playlist name<input id="duo-blend-name" name="name" maxlength="80" value="Us · Couples Blend" placeholder="e.g. Us · Couples Blend, Besties Mix"></label>'
                      '<label>Blend style<select name="mode">'
                      '<option value="blend">Blend both libraries (shared + alternating favorites)</option>'
                      '<option value="shared">Only songs we both have in common</option></select></label>'
@@ -922,7 +953,18 @@ def dashboard_discover(hub, nav):
                      '<option value="both">Both Account 1 &amp; Account 2</option>'
                      '<option value="active">Account 1 only</option>'
                      '<option value="next">Account 2 only</option></select></label>',
-                     attrs='class="js-async-form" data-tip="Build a shared playlist for couples, best friends, or friends"')
+                     attrs='id="duo-blend-form" class="js-async-form" data-tip="Build a shared playlist for couples, best friends, or friends"')
+        if quiz_pool:
+            duo_form += (
+                f'<div id="friends-quiz-box" class="friends-quiz-box" data-quiz="{quiz_attr}">'
+                '<strong>🎶 Guess Who Liked It? (Your Real Libraries)</strong>'
+                '<div id="fq-prompt" class="note"></div>'
+                '<div class="fq-btns">'
+                '<button type="button" class="pill-btn sub fq-ans" data-ans="a1">Account 1</button>'
+                '<button type="button" class="pill-btn sub fq-ans" data-ans="a2">Account 2</button>'
+                '<button type="button" class="pill-btn sub fq-ans" data-ans="both">Both of Us!</button>'
+                '</div><div id="fq-status" class="note"></div></div>'
+            )
     else:
         duo_note = '<p class="note">Connect your partner or best friend as <b>Account 2</b> on <a href="/">Library &amp; Transfer</a> to build a shared Blend playlist together.</p>'
         duo_form = ""
@@ -1380,6 +1422,55 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 '<div class="landing-cta">'
                 '<button type="button" id="copy-invite-btn" class="button">🔗 Copy Invite Link for Friends</button>'
                 '<a href="/request-access" class="pill-btn nav-link-btn">Request Access Together</a>'
+                '</div>'
+                '<div class="friends-interactive-grid">'
+                '<div id="duo-compat-box" class="promo-card friends-play-card">'
+                '<span class="promo-ico">💘</span><h3>Music Compatibility &amp; Share Card</h3>'
+                '<p>Enter your names, pick your vibes, and generate a shareable Music Match card for your partner or best friend.</p>'
+                '<div class="compat-inputs">'
+                '<input id="compat-n1" maxlength="24" value="You" placeholder="Your name">'
+                '<input id="compat-n2" maxlength="24" value="Bestie" placeholder="Partner / Friend">'
+                '<select id="compat-rel"><option value="Couple">💑 Couple</option><option value="Best Friends">👯 Best Friends</option><option value="Squad">🚗 Squad</option></select>'
+                '</div>'
+                '<div class="vibe-chips" id="compat-vibes">'
+                '<button type="button" class="pill-btn sub vibe-chip is-on" data-vibe="Bollywood">Bollywood</button>'
+                '<button type="button" class="pill-btn sub vibe-chip is-on" data-vibe="Punjabi">Punjabi</button>'
+                '<button type="button" class="pill-btn sub vibe-chip" data-vibe="Rap">Rap</button>'
+                '<button type="button" class="pill-btn sub vibe-chip" data-vibe="Phonk">Phonk</button>'
+                '<button type="button" class="pill-btn sub vibe-chip" data-vibe="Pop">Pop</button>'
+                '<button type="button" class="pill-btn sub vibe-chip" data-vibe="Indie">Indie</button>'
+                '</div>'
+                '<div class="landing-cta">'
+                '<button type="button" id="compat-calc-btn" class="button">✨ Calculate Our Music Match</button>'
+                '<button type="button" id="compat-share-btn" class="pill-btn sub" hidden>📤 Share Result with Friend</button>'
+                '</div>'
+                '<div id="compat-result" class="compat-result" hidden></div>'
+                '</div>'
+                '<div id="friends-quiz-box" class="promo-card friends-play-card" data-quiz="[{&quot;song&quot;:&quot;Tauba Tauba&quot;,&quot;artist&quot;:&quot;Karan Aujla&quot;,&quot;ans&quot;:&quot;both&quot;},{&quot;song&quot;:&quot;Morni&quot;,&quot;artist&quot;:&quot;Badshah&quot;,&quot;ans&quot;:&quot;a1&quot;},{&quot;song&quot;:&quot;Montagem Sonic Ritmado 1.0&quot;,&quot;artist&quot;:&quot;TOKYOPHILE&quot;,&quot;ans&quot;:&quot;a2&quot;}]">'
+                '<span class="promo-ico">🎶</span><h3>Guess Who Liked It? (Mini-Game)</h3>'
+                '<p>Test how well you know your partner’s or best friend’s Spotify Liked Songs, then share your score!</p>'
+                '<div id="fq-prompt" class="fq-prompt"></div>'
+                '<div class="fq-btns">'
+                '<button type="button" class="pill-btn sub fq-ans" data-ans="a1">Account 1</button>'
+                '<button type="button" class="pill-btn sub fq-ans" data-ans="a2">Account 2</button>'
+                '<button type="button" class="pill-btn sub fq-ans" data-ans="both">Both of Us!</button>'
+                '</div>'
+                '<div id="fq-status" class="note"></div>'
+                '<div class="landing-cta">'
+                '<button type="button" id="fq-share-btn" class="pill-btn sub" hidden>📤 Share Score</button>'
+                '<button type="button" id="fq-reset-btn" class="pill-btn sub">↻ Play Again</button>'
+                '</div></div>'
+                '<div id="duo-mood-box" class="promo-card friends-play-card">'
+                '<span class="promo-ico">📅</span><h3>1-Click Moment &amp; Date Night Mixers</h3>'
+                '<p>Pick a mood to preview a shared playlist for couples, best friends, or late-night drives.</p>'
+                '<div class="mood-chips">'
+                '<button type="button" class="pill-btn sub mood-demo-btn" data-mood="Date Night · Slow &amp; Cozy" data-tracks="Kesariya, Tera Ban Jaunga, Until I Found You">🕯️ Date Night Slow</button>'
+                '<button type="button" class="pill-btn sub mood-demo-btn" data-mood="Besties · Weekend Party" data-tracks="Tauba Tauba, Morni, Blinding Lights">🎉 Weekend Party</button>'
+                '<button type="button" class="pill-btn sub mood-demo-btn" data-mood="Late Night Drive · Us" data-tracks="Montagem Sonic Ritmado, Nightcall, Starboy">🌙 Late Night Drive</button>'
+                '<button type="button" class="pill-btn sub mood-demo-btn" data-mood="Throwback · Together" data-tracks="Tum Hi Ho, Kal Ho Naa Ho, Perfect">💔 Throwback Hours</button>'
+                '</div>'
+                '<div id="duo-mood-preview" class="compat-result">Pick a mood above to preview your shared playlist!</div>'
+                '</div>'
                 '</div></section>'
                 '<section class="promo-grid-sec">'
                 '<h2>Why Music Listeners Use Mixport</h2>'

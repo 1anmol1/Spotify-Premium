@@ -1917,6 +1917,133 @@ if (copyInviteBtn) {
   });
 }
 
+// Interactive Compatibility Match, Guess Who Liked It Game, and Moment Mixers
+async function shareOrCopyText(btn, text, fallbackLabel) {
+  const orig = btn.textContent;
+  try {
+    if (navigator.share) {
+      await navigator.share({ title: "Mixport · Music Match", text, url: `${window.location.origin}/request-access` });
+      btn.textContent = "Shared ✓";
+    } else {
+      await navigator.clipboard.writeText(`${text} ${window.location.origin}/request-access`);
+      btn.textContent = "Copied to share ✓";
+    }
+  } catch (_) {
+    btn.textContent = fallbackLabel || "Ready to share";
+  }
+  setTimeout(() => { btn.textContent = orig; }, 3000);
+}
+
+const compatBox = document.querySelector("#duo-compat-box");
+if (compatBox) {
+  const vibes = new Set(["Bollywood", "Punjabi"]);
+  compatBox.querySelectorAll(".vibe-chip").forEach(chip => {
+    chip.addEventListener("click", () => {
+      const v = chip.dataset.vibe;
+      if (vibes.has(v)) vibes.delete(v);
+      else vibes.add(v);
+      chip.classList.toggle("is-on", vibes.has(v));
+    });
+  });
+  const calcBtn = document.querySelector("#compat-calc-btn");
+  const shareBtn = document.querySelector("#compat-share-btn");
+  const resEl = document.querySelector("#compat-result");
+  let lastShareText = "";
+  if (calcBtn && resEl) {
+    calcBtn.addEventListener("click", () => {
+      const n1 = (document.querySelector("#compat-n1")?.value || "You").trim();
+      const n2 = (document.querySelector("#compat-n2")?.value || "Bestie").trim();
+      const rel = document.querySelector("#compat-rel")?.value || "Best Friends";
+      const list = [...vibes];
+      const seed = (n1.length * 7 + n2.length * 11 + list.length * 9) % 24;
+      const pct = Math.min(99, 74 + seed);
+      const plName = rel === "Couple" ? `${n1} & ${n2} · Couples Blend` : (rel === "Squad" ? `${n1}'s Squad Mix` : `${n1} & ${n2} · Besties Mix`);
+      resEl.hidden = false;
+      resEl.innerHTML = `<strong>💘 ${pct}% ${escHtml(rel)} Music Match!</strong><br><small>Shared vibes: ${escHtml(list.join(", ") || "All Genres")} · Recommended playlist: <b>${escHtml(plName)}</b></small>`;
+      lastShareText = `We got a ${pct}% ${rel} Music Match on Mixport (${list.join(", ") || "All Genres"})! Try it with me:`;
+      if (shareBtn) shareBtn.hidden = false;
+    });
+  }
+  if (shareBtn) {
+    shareBtn.addEventListener("click", () => shareOrCopyText(shareBtn, lastShareText || "Check our Spotify Music Match on Mixport!"));
+  }
+}
+
+const quizBox = document.querySelector("#friends-quiz-box");
+if (quizBox) {
+  let items = [];
+  try { items = JSON.parse(quizBox.dataset.quiz || "[]"); } catch (_) {}
+  const promptEl = document.querySelector("#fq-prompt");
+  const statusEl = document.querySelector("#fq-status");
+  const shareBtn = document.querySelector("#fq-share-btn");
+  const resetBtn = document.querySelector("#fq-reset-btn");
+  let idx = 0, score = 0;
+
+  const renderQ = () => {
+    if (!items.length) return;
+    if (idx >= items.length) {
+      if (promptEl) promptEl.innerHTML = `<strong>🎉 Finished! Score: ${score} / ${items.length}</strong>`;
+      if (statusEl) statusEl.textContent = score === items.length ? "Music soulmates! You know every track." : "Fun round! Share your score or play again.";
+      if (shareBtn) shareBtn.hidden = false;
+      quizBox.querySelectorAll(".fq-ans").forEach(b => { b.disabled = true; });
+      return;
+    }
+    const q = items[idx];
+    if (promptEl) promptEl.innerHTML = `Round ${idx + 1}/${items.length}: Who liked <b>${escHtml(q.song)}</b> <small>(${escHtml(q.artist)})</small>?`;
+    quizBox.querySelectorAll(".fq-ans").forEach(b => { b.disabled = false; });
+  };
+  quizBox.querySelectorAll(".fq-ans").forEach(btn => {
+    btn.addEventListener("click", () => {
+      if (idx >= items.length) return;
+      const q = items[idx];
+      const right = btn.dataset.ans === q.ans;
+      if (right) score += 1;
+      if (statusEl) statusEl.textContent = right ? `✓ Correct! (${score}/${idx + 1})` : `✕ It was ${q.ans === "both" ? "Both of Us" : (q.ans === "a1" ? "Account 1" : "Account 2")}! (${score}/${idx + 1})`;
+      idx += 1;
+      renderQ();
+    });
+  });
+  if (resetBtn) {
+    resetBtn.addEventListener("click", () => {
+      idx = 0; score = 0;
+      if (statusEl) statusEl.textContent = "";
+      if (shareBtn) shareBtn.hidden = true;
+      renderQ();
+    });
+  }
+  if (shareBtn) {
+    shareBtn.addEventListener("click", () => shareOrCopyText(shareBtn, `We scored ${score}/${items.length} on Mixport's Guess Who Liked It game!`));
+  }
+  renderQ();
+}
+
+document.querySelectorAll(".mood-demo-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const out = document.querySelector("#duo-mood-preview");
+    if (out) {
+      out.innerHTML = `<strong>${escHtml(btn.dataset.mood || "")}</strong><br><small>Sample tracks: ${escHtml(btn.dataset.tracks || "")} · Saved on both accounts without duplicates.</small>`;
+    }
+  });
+});
+
+document.querySelectorAll(".mood-pick-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const inp = document.querySelector("#duo-blend-name");
+    const form = document.querySelector("#duo-blend-form");
+    if (inp) inp.value = btn.dataset.moodName || "Us · Couples Blend";
+    if (form) form.requestSubmit();
+  });
+});
+
+const shareRealMatch = document.querySelector("#share-real-match");
+if (shareRealMatch) {
+  shareRealMatch.addEventListener("click", () => {
+    const pct = shareRealMatch.dataset.match || "0";
+    const sh = shareRealMatch.dataset.shared || "0";
+    shareOrCopyText(shareRealMatch, `Our Spotify accounts have a ${pct}% Music Match (${sh} shared Liked Songs) on Mixport!`);
+  });
+}
+
 const scrollTopBtn = document.getElementById("scroll-top-btn");
 if (scrollTopBtn) {
   const syncScrollTopBtn = () => {

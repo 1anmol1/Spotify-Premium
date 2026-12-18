@@ -1152,10 +1152,15 @@ class Tests(unittest.TestCase):
             landing = c.get("/").text
             self.assertIn("Built for Friends, Couples &amp; Best Friends", landing)
             self.assertIn("copy-invite-btn", landing)
+            self.assertIn("duo-compat-box", landing)
+            self.assertIn("friends-quiz-box", landing)
+            self.assertIn("duo-mood-box", landing)
             c.post("/login", data={"password": self.passwd})
             disc = c.get("/discover").text
             self.assertIn("Friends, Couples &amp; Best Friends", disc)
             self.assertIn("duo_blend", disc)
+            self.assertIn("share-real-match", disc)
+            self.assertIn("friends-quiz-box", disc)
 
 
 if __name__=="__main__":

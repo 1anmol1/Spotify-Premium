@@ -1020,6 +1020,25 @@ body:has(#player-bar) .bg-queue-dock { bottom: 86px; }
   padding: 5px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 700;
   color: #fbcfe8; background: #be185d26; border: 1px solid #9d174d;
 }
+.duo-stats-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 8px; }
+.friends-interactive-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-top: 16px;
+}
+.friends-play-card { display: flex; flex-direction: column; gap: 10px; }
+.compat-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.compat-inputs select { grid-column: 1 / -1; }
+.vibe-chips, .mood-chips, .fq-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.vibe-chip.is-on { background: #1db95433; border-color: var(--green-hi); color: var(--green-hi); }
+.compat-result {
+  padding: 10px 12px; border-radius: 10px; background: #14221a;
+  border: 1px solid #2b6b40; font-size: 13px;
+}
+.friends-quiz-box {
+  margin-top: 14px; padding: 12px; border-radius: 10px;
+  background: var(--card2); border: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.fq-prompt { font-size: 13.5px; padding: 6px 0; }
 
 .scroll-top-btn {
   position: fixed;
@@ -1113,6 +1132,25 @@ body:has(#player-bar) .promo-pills { display: flex; flex-wrap: wrap; gap: 8px; m
   padding: 5px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 700;
   color: #fbcfe8; background: #be185d26; border: 1px solid #9d174d;
 }
+.duo-stats-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 8px; }
+.friends-interactive-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-top: 16px;
+}
+.friends-play-card { display: flex; flex-direction: column; gap: 10px; }
+.compat-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.compat-inputs select { grid-column: 1 / -1; }
+.vibe-chips, .mood-chips, .fq-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.vibe-chip.is-on { background: #1db95433; border-color: var(--green-hi); color: var(--green-hi); }
+.compat-result {
+  padding: 10px 12px; border-radius: 10px; background: #14221a;
+  border: 1px solid #2b6b40; font-size: 13px;
+}
+.friends-quiz-box {
+  margin-top: 14px; padding: 12px; border-radius: 10px;
+  background: var(--card2); border: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.fq-prompt { font-size: 13.5px; padding: 6px 0; }
 
 .scroll-top-btn { bottom: 86px; }
 @media (max-width: 1079px) {
@@ -1186,6 +1224,25 @@ body:has(#player-bar) .promo-pills { display: flex; flex-wrap: wrap; gap: 8px; m
   padding: 5px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 700;
   color: #fbcfe8; background: #be185d26; border: 1px solid #9d174d;
 }
+.duo-stats-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 8px; }
+.friends-interactive-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-top: 16px;
+}
+.friends-play-card { display: flex; flex-direction: column; gap: 10px; }
+.compat-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.compat-inputs select { grid-column: 1 / -1; }
+.vibe-chips, .mood-chips, .fq-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.vibe-chip.is-on { background: #1db95433; border-color: var(--green-hi); color: var(--green-hi); }
+.compat-result {
+  padding: 10px 12px; border-radius: 10px; background: #14221a;
+  border: 1px solid #2b6b40; font-size: 13px;
+}
+.friends-quiz-box {
+  margin-top: 14px; padding: 12px; border-radius: 10px;
+  background: var(--card2); border: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.fq-prompt { font-size: 13.5px; padding: 6px 0; }
 
 .scroll-top-btn { bottom: max(16px, env(safe-area-inset-bottom)); }
 }
