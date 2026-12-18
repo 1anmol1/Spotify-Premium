@@ -55,6 +55,7 @@ def page(title, body, code=200, nav=None, active_path="/", auth_mode=False, play
         f'<main><header><a href="/" class="brand"><img src="/icon-192.png" width="38" height="38" alt="">Mixport</a>'
         f'<div class="hdr-right"><a href="/" class="home-pill" data-tip="Home">⌂</a><button id="install" hidden>Install App</button></div></header>{nav_html}<div id="network" hidden>Offline · reconnect before making changes</div>'
         f'<h1 class="page-title">{esc(title)}</h1>{body}{player_bar}'
+        '<button type="button" id="scroll-top-btn" class="scroll-top-btn" hidden aria-label="Scroll to top" data-tip="Scroll to top">↑</button>'
         '<footer><a href="/about">Get to know Mixport</a> · <a href="/privacy">Privacy &amp; security</a> · <a href="https://www.spotify.com/account/apps/">Manage Spotify access</a>'
         '<details><summary>Install Mixport as an app</summary>Android · Chrome menu → Add to Home screen → Install.'
         '<br>iPhone · Safari → Share → Add to Home Screen → Open as Web App → Add.</details>'

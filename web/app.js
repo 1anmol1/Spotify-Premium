@@ -1573,6 +1573,18 @@ if (demoSandbox) {
     });
   });
 }
+
+const scrollTopBtn = document.getElementById("scroll-top-btn");
+if (scrollTopBtn) {
+  const syncScrollTopBtn = () => {
+    scrollTopBtn.hidden = window.scrollY < 240;
+  };
+  window.addEventListener("scroll", syncScrollTopBtn, { passive: true });
+  syncScrollTopBtn();
+  scrollTopBtn.addEventListener("click", () => {
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  });
+}
 const poolRemoveForm = document.querySelector("#pool-remove-form");
 document.querySelectorAll(".pool-remove").forEach(btn => {
   btn.addEventListener("click", () => {
