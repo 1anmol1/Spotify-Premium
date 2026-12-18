@@ -971,6 +971,7 @@ def dashboard_settings(hub, nav):
         + (f'<small>Last live probe: {esc(hr["checked_at"])}</small>' if hr.get("checked_at") else '<small>Run live check to probe Spotify API latency, Premium tier, and storage status.</small>')
         + f'<div class="health-grid">{chk_html}</div>'
         + f("admin/health_check", "Run Live API & System Health Check")
+        + (f("admin/reset_cooldown", "Reset rate-limit cooldown", kind="sub") if (sp.GATE and sp.GATE.until > time.time()) else "")
         + '<h3>Recent Errors &amp; API Diagnostics</h3>'
         + f'<div class="err-list">{err_html}</div>'
         + (f("admin/clear_errors", "Clear error log", kind="sub") if errs else "")
@@ -1741,7 +1742,15 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
         elif path == "/admin/clear_errors":
             if role != "admin":
                 return message("Admin login required.", 403)
-            hub.clear_errors()
+            root_hub.clear_errors()
+            return go("/settings")
+        elif path == "/admin/reset_cooldown":
+            if role != "admin":
+                return message("Admin login required.", 403)
+            if sp.GATE:
+                sp.GATE.reset()
+            if (hub.status or "").startswith("Spotify request limit."):
+                hub.status = "Ready"
             return go("/settings")
         elif path == "/admin/requests/dismiss":
             if role != "admin":

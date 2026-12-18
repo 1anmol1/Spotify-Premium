@@ -106,10 +106,15 @@ class Gate:
             rate_per_min = round(max(calls_30s * 2.0, calls_5m / 5.0), 1)
             if self.until > now_t:
                 stamp = datetime.fromtimestamp(self.until, timezone.utc).strftime("%d %b %H:%M:%S UTC")
+                rem = max(int(self.until - now_t), 1)
+                hrs, rem_m = divmod(rem, 3600)
+                mins, secs = divmod(rem_m, 60)
+                rel = f"{hrs}h {mins}m" if hrs else (f"{mins}m {secs}s" if mins else f"{secs}s")
                 return {
                     "calls_30s": calls_30s, "calls_5m": calls_5m, "rate_per_min": rate_per_min,
-                    "total_calls": self.total_calls, "status": "limited", "eta_seconds": 0,
-                    "predicted_limit_at": stamp, "prediction": f"Rate-limited until {stamp}",
+                    "total_calls": self.total_calls, "status": "limited", "eta_seconds": rem,
+                    "cooldown_ts": int(self.until),
+                    "predicted_limit_at": stamp, "prediction": f"Rate-limited · {rel} left ({stamp})",
                 }
             if calls_30s == 0 and calls_5m < 5:
                 return {
@@ -142,6 +147,18 @@ class Gate:
     def _clear_expired_locked(self):
         if self.until and self.until <= time.time():
             self.until = 0
+            try:
+                if self.store is not None:
+                    self.store.persist(self.key, 0)
+                else:
+                    persist(self.path, 0)
+            except Exception:
+                pass
+
+    def reset(self):
+        with self.lock:
+            self.until = 0
+            self.calls = []
             try:
                 if self.store is not None:
                     self.store.persist(self.key, 0)

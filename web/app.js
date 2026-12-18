@@ -262,7 +262,12 @@ function startBgPoller() {
       const apiPill = document.querySelector("#api-usage-pill");
       if (apiPill && data.api_usage) {
         const u = data.api_usage;
-        apiPill.textContent = `API: ${u.calls_30s || 0}/30s · ${u.prediction || "Low usage"}`;
+        let pred = u.prediction || "Low usage";
+        if (u.status === "limited" && u.cooldown_ts) {
+          const localStr = new Date(u.cooldown_ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+          pred = `${pred} · local ${localStr}`;
+        }
+        apiPill.textContent = `API: ${u.calls_30s || 0}/30s · ${pred}`;
         apiPill.classList.toggle("is-warn", u.status && u.status !== "ok");
       }
       renderBgQueue(data.queue, data.status, data.busy);

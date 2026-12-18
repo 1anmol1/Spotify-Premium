@@ -1105,6 +1105,14 @@ class Tests(unittest.TestCase):
         gate.check()
         self.assertEqual(gate.until, 0)
         self.assertEqual(gate.usage_stats()["status"], "ok")
+        # Future cooldown shows relative countdown + reset() clears it
+        gate.until = time.time() + 125
+        lim = gate.usage_stats()
+        self.assertEqual(lim["status"], "limited")
+        self.assertIn("left", lim["prediction"])
+        gate.reset()
+        self.assertEqual(gate.until, 0)
+        self.assertEqual(gate.usage_stats()["status"], "ok")
         now_m = time.monotonic()
         gate.calls = [now_m - 1.0] * 50
         warn_stats = gate.usage_stats()
