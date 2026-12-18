@@ -101,6 +101,47 @@ class Hub:
             self.data["access_requests"] = [r for r in reqs if r.get("id") != req_id]
             self.save()
 
+    def hide_audit_item(self, item_id):
+        if not item_id:
+            return
+        with self.lock:
+            d = self.data
+            hids = d.setdefault("hidden_audit_ids", [])
+            if item_id not in hids:
+                hids.append(item_id)
+            audit = list(d.get("audit") or [])
+            found = next((x for x in audit if x.get("id") == item_id), None)
+            d["audit"] = [x for x in audit if x.get("id") != item_id]
+            hitems = d.setdefault("hidden_audit_items", [])
+            if found and not any(x.get("id") == item_id for x in hitems):
+                hitems.append(found)
+            self.status = "Suggestion hidden (kept in hidden on future scans)."
+            self.save()
+
+    def unhide_audit_item(self, item_id=""):
+        with self.lock:
+            d = self.data
+            hids = list(d.get("hidden_audit_ids") or [])
+            hitems = list(d.get("hidden_audit_items") or [])
+            audit = list(d.get("audit") or [])
+            existing_ids = {x.get("id") for x in audit}
+            if item_id:
+                d["hidden_audit_ids"] = [i for i in hids if i != item_id]
+                restored = [x for x in hitems if x.get("id") == item_id]
+                d["hidden_audit_items"] = [x for x in hitems if x.get("id") != item_id]
+                self.status = "Suggestion restored from hidden."
+            else:
+                d["hidden_audit_ids"] = []
+                restored = hitems
+                d["hidden_audit_items"] = []
+                self.status = "Restored all hidden suggestions."
+            for x in restored:
+                if x.get("id") not in existing_ids:
+                    audit.append(x)
+                    existing_ids.add(x.get("id"))
+            d["audit"] = audit
+            self.save()
+
     def step(self, pct, phase, done=0, total=0, item_id="", target_id="", job_id=""):
         pct_i = max(0, min(100, int(pct)))
         self.progress = {"pct": pct_i, "phase": phase, "done": done, "total": total,
@@ -141,6 +182,7 @@ class Hub:
         view["search_results"] = d.get("search_results") or []
         view["search_query"] = d.get("search_query") or ""
         view["audit"] = d.get("audit") or []
+        view["hidden_audit"] = list(d.get("hidden_audit_items") or [])
         view["errors"] = list(self.errors)
         view["health_report"] = dict(self.health_report) if self.health_report else {}
         view["insights"] = d.get("insights") or {}
@@ -948,7 +990,13 @@ class Hub:
             active_state["preview"] = d.get("preview") or {}
             active_state["allow_generes"] = bool(d.get("allow_generes", False))
             active_state["auto"] = bool(d.get("auto", False))
-            d["audit"] = sp.build_library_audit(active_state, dest)
+            all_items = sp.build_library_audit(active_state, dest)
+            hidden_ids = set(d.get("hidden_audit_ids") or [])
+            d["audit"] = [x for x in all_items if x.get("id") not in hidden_ids]
+            if hidden_ids:
+                by_id = {x.get("id"): x for x in all_items}
+                prev_hidden = {x.get("id"): x for x in (d.get("hidden_audit_items") or []) if x.get("id")}
+                d["hidden_audit_items"] = [by_id.get(i) or prev_hidden[i] for i in d["hidden_audit_ids"] if (i in by_id or i in prev_hidden)]
             self.status = f"Library review ready: {len(d['audit'])} suggested improvement(s)."
             d["last"] = stamp()
             return

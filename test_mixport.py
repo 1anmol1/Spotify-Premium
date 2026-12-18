@@ -1026,6 +1026,33 @@ class Tests(unittest.TestCase):
             self.assertIn("Merge new songs only", home)
             self.assertIn("Save to Liked Songs instead", home)
 
+    def test_audit_hide_keeps_hidden_on_rescan(self):
+        self.h.perform("audit")
+        self.assertTrue(self.h.data["audit"])
+        first_id = self.h.data["audit"][0]["id"]
+        self.h.hide_audit_item(first_id)
+        self.assertNotIn(first_id, [x["id"] for x in self.h.data["audit"]])
+        self.assertIn(first_id, [x["id"] for x in self.h.data["hidden_audit_items"]])
+
+        # Re-scanning library keeps hidden suggestion in hidden
+        self.h.perform("audit")
+        self.assertNotIn(first_id, [x["id"] for x in self.h.data["audit"]])
+        self.assertIn(first_id, [x["id"] for x in self.h.data["hidden_audit_items"]])
+
+        base = "https://example.test"
+        website = app.build(self.client, base, self.passwd, self.key, self.root)
+        website.state.hub.data = self.h.data
+        website.state.hub.open = self.h.open
+        website.state.hub.publish()
+        with TestClient(website, base_url=base, headers={"Origin": base}) as c:
+            home = c.post("/login", data={"password": self.passwd}).text
+            self.assertIn("Hidden suggestions (1)", home)
+            self.assertIn("mini-unhide-audit", home)
+            nonce = re.search(r'name="nonce" value="([^"]+)"', home).group(1)
+            r = c.post("/audit/unhide", data={"nonce": nonce, "id": first_id}, headers={"x-mixport-async": "1"})
+            self.assertTrue(r.json()["ok"])
+            self.assertIn(first_id, [x["id"] for x in website.state.hub.data["audit"]])
+
 
 if __name__=="__main__":
     unittest.main()

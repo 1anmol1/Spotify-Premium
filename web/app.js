@@ -1735,6 +1735,37 @@ function bindAuditPanel(root) {
     sel.addEventListener("click", event => event.stopPropagation());
     sel.addEventListener("change", event => event.stopPropagation());
   });
+  const postAuditVisibility = async (endpoint, itemId) => {
+    const csrf = (bgDock && bgDock.dataset.csrf) || (document.querySelector('input[name="nonce"]') && document.querySelector('input[name="nonce"]').value) || "";
+    const body = new URLSearchParams({ nonce: csrf, id: itemId || "" });
+    try {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/x-www-form-urlencoded", "X-Mixport-Async": "1" },
+        body,
+      });
+      if (res.ok) await refreshLibraryFragment();
+    } catch (_) {}
+  };
+  scope.querySelectorAll(".mini-hide-audit").forEach(btn => {
+    btn.addEventListener("click", event => {
+      event.preventDefault();
+      event.stopPropagation();
+      postAuditVisibility("/audit/hide", btn.dataset.auditId || "");
+    });
+  });
+  scope.querySelectorAll(".mini-unhide-audit").forEach(btn => {
+    btn.addEventListener("click", event => {
+      event.preventDefault();
+      event.stopPropagation();
+      postAuditVisibility("/audit/unhide", btn.dataset.auditId || "");
+    });
+  });
+  const restoreBtn = scope.querySelector("#audit-restore-all");
+  if (restoreBtn) {
+    restoreBtn.addEventListener("click", () => postAuditVisibility("/audit/unhide", ""));
+  }
 }
 bindAuditPanel(document);
 

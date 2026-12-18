@@ -564,6 +564,10 @@ def render_audit_panel(v, csrf):
             f'data-dedupe-pid="{esc(item.get("pid",""))}" data-dedupe-uri="__all__" data-tip="Remove exact duplicates added by different users">✕ Remove</button>'
             if item.get("kind") == "dedupe_all" else ""
         )
+        hide_btn = (
+            f'<button type="button" class="pill-btn sub mini-hide-audit" data-audit-id="{esc(item["id"])}" '
+            f'data-tip="Hide this suggestion (kept in hidden on future scans)">Hide</button>'
+        )
         return (
             f'<div class="audit-card audit-visual sev-{esc(item.get("severity", "cleanup"))}">'
             f'<label class="audit-visual-lbl">'
@@ -572,10 +576,22 @@ def render_audit_panel(v, csrf):
             f'<div class="audit-flow">'
             f'<div class="audit-top"><span class="audit-sev">{tag}</span>{badge_html}</div>'
             f'<div class="audit-route"><span class="audit-src">{src_lbl}</span>{arrow_html}</div>'
-            f'{merge_pick}</div></label>{direct_rm}</div>'
+            f'{merge_pick}</div></label><div class="audit-card-btns">{direct_rm}{hide_btn}</div></div>'
         )
 
     audit_cards = "".join(_render_audit_card(item) for item in audit_items)
+    hidden_items = v.get("hidden_audit") or []
+    hidden_rows = "".join(
+        f'<div class="audit-hidden-row"><span><strong>{esc(h.get("tag") or "HIDDEN")}</strong> · {esc(h.get("src_label") or h.get("title") or h.get("id",""))}</span>'
+        f'<button type="button" class="pill-btn sub mini-unhide-audit" data-audit-id="{esc(h.get("id",""))}">Unhide</button></div>'
+        for h in hidden_items
+    )
+    hidden_box = (
+        f'<details class="audit-hidden-box"><summary>Hidden suggestions ({len(hidden_items)})</summary>'
+        f'<div class="audit-hidden-list">{hidden_rows}</div>'
+        '<button type="button" id="audit-restore-all" class="pill-btn sub">Restore all hidden</button></details>'
+        if hidden_items else ""
+    )
     audit_form = (
         f'<form id="audit-apply-form" class="js-async-form" action="/audit/apply" method="post">'
         f'<input type="hidden" name="nonce" value="{csrf}"><input type="hidden" name="revision" value="{v["rev"]}">'
@@ -592,7 +608,7 @@ def render_audit_panel(v, csrf):
     scan_form = form(csrf, "audit", "✨ Scan library", '<input type="hidden" name="revision" value="' + v["rev"] + '">', kind="sub", attrs='class="js-async-form" data-tip="Scan Account 1 and Account 2 for visual suggestions"')
     return (
         '<details id="ai-audit-panel" class="acc-panel" open><summary><span class="sum-arrow">▾</span> Smart Library Advisor · Visual Suggestions</summary>'
-        + scan_form + audit_form + '</details>'
+        + scan_form + audit_form + hidden_box + '</details>'
     )
 
 
@@ -1629,6 +1645,14 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 jid = hub.submit_queued("audit", None, title="Scan library")
                 return JSONResponse({"ok": bool(jid), "job_id": jid, "queue": hub.queue_items, "seq": hub.completed_seq}, status_code=200 if jid else 409, headers=HEADERS)
             error = hub.submit("audit", None, data.get("revision", ""))
+        elif path == "/audit/hide":
+            hub.hide_audit_item(data.get("id", ""))
+            if is_async:
+                return JSONResponse({"ok": True, "queue": hub.queue_items, "seq": hub.completed_seq}, headers=HEADERS)
+        elif path == "/audit/unhide":
+            hub.unhide_audit_item(data.get("id", ""))
+            if is_async:
+                return JSONResponse({"ok": True, "queue": hub.queue_items, "seq": hub.completed_seq}, headers=HEADERS)
         elif path == "/audit/apply":
             merge_targets = {k[len("merge_target:"):]: v for k, v in data.items() if k.startswith("merge_target:")}
             payload = {
