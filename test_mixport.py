@@ -881,6 +881,43 @@ class Tests(unittest.TestCase):
             finally:
                 self.old.call = orig_pl_call
 
+            # Login navigation: logged-in GET /login redirects to /, and bad /login renders inline #auth-login-err
+            self.assertEqual(c.get("/login", follow_redirects=False).status_code, 303)
+            with TestClient(website, base_url=base, headers={"Origin": base}) as anon:
+                bad_login = anon.post("/login", data={"password": "wrong-password"})
+                self.assertEqual(bad_login.status_code, 401)
+                self.assertIn("auth-login-err", bad_login.text)
+                self.assertIn("login-form", bad_login.text)
+
+            # Outside-Generes genre playlist + similar playlist merge suggestions with user-chosen destination
+            self.old.add("g1", [track("a")], 1)
+            self.old.playlists["g1"]["name"] = "Bollywood"
+            self.old.add("m1", [track("a"), track("b")], 1)
+            self.old.playlists["m1"]["name"] = "Gym"
+            self.old.add("m2", [track("a"), track("b"), track("c")], 1)
+            self.old.playlists["m2"]["name"] = "Gym Mix"
+            self.h.perform("sync")
+            self.h.perform("audit")
+            audit_kinds = {x["kind"] for x in self.h.data["audit"]}
+            self.assertIn("rename_playlist", audit_kinds)
+            self.assertIn("merge_playlists", audit_kinds)
+            merge_item = next(x for x in self.h.data["audit"] if x["kind"] == "merge_playlists" and {"m1", "m2"} <= {o["id"] for o in x["options"]})
+            website.state.hub.data["audit"] = self.h.data["audit"]
+            website.state.hub.publish()
+            self.assertIn("audit-merge-sel", c.get("/").text)
+            # Apply merge choosing m2 ("Gym Mix") as final destination
+            self.h.perform("audit_apply", {"mode": "selected", "ids": [merge_item["id"]], "merge_targets": {merge_item["id"]: "m2"}})
+            self.assertNotIn("m1", self.old.playlists)
+            self.assertIn("m2", self.old.playlists)
+
+            # Visual recommendations grid on /discover
+            self.h.data["recommendations"] = [{"uri": track("a"), "name": "Visual Rec", "artists": "Artist", "reason": "Top match", "duration": "3:00", "cover": ""}]
+            website.state.hub.data["recommendations"] = self.h.data["recommendations"]
+            website.state.hub.publish()
+            disc = c.get("/discover")
+            self.assertIn("rec-grid", disc.text)
+            self.assertIn("rec-card", disc.text)
+
 
 if __name__=="__main__":
     unittest.main()

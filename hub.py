@@ -966,7 +966,17 @@ class Hub:
                     notes.append(f"Organized {c_cnt} songs across {l_cnt} genre playlists")
                 elif kind == "rename_playlist":
                     clean = sp.rename_playlist(tgt_api, tgt_prof, item["pid"], item["new_name"])
-                    notes.append(f"Renamed → {clean}")
+                    if item["new_name"].startswith("Generes · "):
+                        tgt_state["allow_generes"] = True
+                    notes.append(f"Moved → {clean}")
+                elif kind == "merge_playlists":
+                    merge_targets = (arg or {}).get("merge_targets") or {}
+                    opts = [o.get("id") for o in (item.get("options") or []) if o.get("id")]
+                    keep_pid = merge_targets.get(item["id"]) if merge_targets.get(item["id"]) in opts else (opts[0] if opts else "")
+                    drop_pid = next((pid for pid in opts if pid != keep_pid), "")
+                    if keep_pid and drop_pid:
+                        res = sp.merge_two_playlists(tgt_api, tgt_prof, keep_pid, drop_pid)
+                        notes.append(res["message"])
                 elif kind == "dedupe_all":
                     res = sp.remove_all_duplicates(tgt_api, tgt_prof, item["pid"])
                     notes.append(f"Deduped {res['removed']} copy(s)")

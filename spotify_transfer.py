@@ -1431,17 +1431,32 @@ def build_library_audit(active_state, dest_state=None):
                 "thumbs": unsorted_thumbs,
             })
 
-        # 3. Legacy 'Liked · Genre' playlists -> migrate to 'Generes · Genre'
+        # 3. Legacy 'Liked · Genre' OR standalone genre playlists outside Generes -> ask user to move into 'Generes · Genre'
+        genre_names_cf = {g.casefold(): g for g in list(GENRE_KEYWORDS.keys()) + ["Motivational", "Gym"]}
         for p in pls:
             pname = (p.get("name") or "").strip()
-            if p.get("owned") and pname.startswith("Liked · "):
+            if not p.get("owned") or not pname or pname.startswith("Generes · "):
+                continue
+            new_name = ""
+            if pname.startswith("Liked · "):
                 clean_g = pname.split(" · ", 1)[1].strip() or "Unclassified"
                 new_name = f"Generes · {clean_g}"[:100]
+            else:
+                low = pname.casefold()
+                matched_g = genre_names_cf.get(low)
+                if not matched_g:
+                    for g_name, kws in GENRE_KEYWORDS.items():
+                        if any(re.search(r"\b" + re.escape(w) + r"\b", low) for w in kws):
+                            matched_g = g_name
+                            break
+                if matched_g:
+                    new_name = f"Generes · {pname}"[:100]
+            if new_name:
                 suggestions.append({
                     "id": f"rename_generes:{side_key}:{p['id']}",
                     "kind": "rename_playlist",
-                    "severity": "cleanup",
-                    "tag": "RENAME",
+                    "severity": "genre",
+                    "tag": "MOVE TO GENERES",
                     "side": side_key,
                     "pid": p["id"],
                     "new_name": new_name,
@@ -1449,11 +1464,51 @@ def build_library_audit(active_state, dest_state=None):
                     "src_label": pname,
                     "dst_label": new_name,
                     "badge": side_label,
-                    "title": f"{pname} → {new_name} ({side_label})",
+                    "title": f"Move '{pname}' → '{new_name}' ({side_label})",
                     "detail": "",
                     "examples": [f"{pname} → {new_name}"],
                     "thumbs": [{"name": new_name, "cover": p.get("cover", "")}],
                 })
+
+        # 3b. Similar / overlapping owned playlists -> ask user to merge and pick final destination
+        owned_pls = [p for p in pls if p.get("owned") and p.get("id")]
+        paired = set()
+        for i, p1 in enumerate(owned_pls):
+            n1 = (p1.get("name") or "").strip()
+            t1 = {t.get("uri") for t in (p1.get("tracks") or []) if t.get("uri")}
+            w1 = {w for w in re.findall(r"[a-z0-9]+", n1.casefold()) if w not in ("mix", "playlist", "songs", "liked", "generes", "the")}
+            for p2 in owned_pls[i + 1:]:
+                pair_key = tuple(sorted((p1["id"], p2["id"])))
+                if pair_key in paired:
+                    continue
+                n2 = (p2.get("name") or "").strip()
+                t2 = {t.get("uri") for t in (p2.get("tracks") or []) if t.get("uri")}
+                w2 = {w for w in re.findall(r"[a-z0-9]+", n2.casefold()) if w not in ("mix", "playlist", "songs", "liked", "generes", "the")}
+                overlap = len(t1 & t2)
+                name_sim = bool(w1 and w2 and (w1 <= w2 or w2 <= w1 or len(w1 & w2) >= 2))
+                if overlap >= 2 or name_sim:
+                    paired.add(pair_key)
+                    suggestions.append({
+                        "id": f"merge_pl:{side_key}:{p1['id']}:{p2['id']}",
+                        "kind": "merge_playlists",
+                        "severity": "cleanup",
+                        "tag": "MERGE SIMILAR",
+                        "side": side_key,
+                        "options": [
+                            {"id": p1["id"], "name": n1, "count": int(p1.get("count") or len(t1)), "cover": p1.get("cover", "")},
+                            {"id": p2["id"], "name": n2, "count": int(p2.get("count") or len(t2)), "cover": p2.get("cover", "")},
+                        ],
+                        "cover": p1.get("cover") or p2.get("cover") or "",
+                        "src_label": f"{n1} ({int(p1.get('count') or len(t1))})",
+                        "dst_label": f"{n2} ({int(p2.get('count') or len(t2))})",
+                        "badge": (f"{overlap} shared songs" if overlap >= 2 else f"Similar name · {side_label}"),
+                        "title": f"Merge similar playlists '{n1}' & '{n2}' ({side_label})",
+                        "detail": "",
+                        "thumbs": [
+                            {"name": n1, "cover": p1.get("cover", "")},
+                            {"name": n2, "cover": p2.get("cover", "")},
+                        ],
+                    })
 
         # 4. Exact ditto duplicate cleanups ONLY when added by different users
         for p in pls:
@@ -1549,5 +1604,32 @@ def create_folder_playlist_copy(src_api, dst_api, dst_profile, src_pid, folder_n
         dst_api.call("POST", f"/playlists/{pid}/items", {"uris": group})
     return {"pid": pid, "name": full_name, "added": len(missing), "created_new": created,
             "message": f"Created folder playlist '{full_name}' ({len(missing)} songs)."}
+
+
+def merge_two_playlists(api, profile, keep_pid, drop_pid):
+    """Merge all unique tracks from drop_pid into user-chosen final destination keep_pid without duplicates."""
+    if not keep_pid or not drop_pid or keep_pid == drop_pid:
+        raise StopSync("Choose two different playlists to merge.")
+    keep_pl = api.call("GET", f"/playlists/{keep_pid}?fields=id,name,owner(id)")
+    drop_pl = api.call("GET", f"/playlists/{drop_pid}?fields=id,name,owner(id)")
+    if (keep_pl.get("owner") or {}).get("id") != profile["id"]:
+        raise StopSync("Final destination playlist must be owned by your account.")
+    existing = set()
+    for row in playlist_rows(api, keep_pid):
+        u = item_uri(entry(row), ["track", "episode"])
+        if u:
+            existing.add(u)
+    to_add = []
+    for row in playlist_rows(api, drop_pid):
+        u = item_uri(entry(row), ["track", "episode"])
+        if u and u not in existing and not row.get("is_local"):
+            existing.add(u)
+            to_add.append(u)
+    for group in batches(to_add, 100):
+        api.call("POST", f"/playlists/{keep_pid}/items", {"uris": group})
+    if (drop_pl.get("owner") or {}).get("id") == profile["id"]:
+        api.call("DELETE", f"/playlists/{drop_pid}/followers")
+    return {"kept": keep_pl.get("name", "Destination"), "added": len(to_add),
+            "message": f"Merged '{drop_pl.get('name', 'playlist')}' into '{keep_pl.get('name', 'playlist')}' (+{len(to_add)} songs)."}
 
 

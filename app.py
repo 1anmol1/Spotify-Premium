@@ -374,7 +374,7 @@ def render_center_stage(v, csrf, has_both):
             f'<p id="cs-meta" class="note">{esc(meta)}</p></div></div>'
             f'<div class="cs-toolbar">'
             f'<button type="button" id="cs-play-pl" class="play-btn" data-play-side="active" data-play-context="" data-tip="Play selected playlist on active Spotify device (Premium)">▶</button>'
-            f'<form id="cs-sync-form" class="inline-form" action="/sync" method="post"><input type="hidden" name="nonce" value="{csrf}"><input type="hidden" name="revision" value="{v["rev"]}"><button class="pill-btn sub" data-tip="Refresh playlist tracks and covers">↻ Sync</button></form>'
+            f'<form id="cs-sync-form" class="inline-form js-async-form" action="/sync" method="post"><input type="hidden" name="nonce" value="{csrf}"><input type="hidden" name="revision" value="{v["rev"]}"><button class="pill-btn sub" data-tip="Refresh playlist tracks and covers">↻ Sync</button></form>'
             f'<button type="button" id="cs-rename-btn" class="pill-btn sub" hidden data-tip="Rename selected playlist">✎ Name &amp; details</button>'
             f'<button type="button" id="cs-export-csv" class="pill-btn sub" data-tip="Download current song list as CSV">↓ CSV</button>'
             f'<select id="cs-sort" class="cs-sort" aria-label="Sort tracks" data-tip="Sort playlist tracks">'
@@ -385,7 +385,7 @@ def render_center_stage(v, csrf, has_both):
             f'<button type="button" class="pill-btn sub view-mode" data-mode="compact" data-tip="Compact single-line view">Compact</button>'
             f'</div></div>'
             f'<div id="cs-rename-box" class="create-box" hidden>'
-            f'<form action="/rename_playlist" method="post"><input type="hidden" name="nonce" value="{csrf}"><input type="hidden" name="revision" value="{v["rev"]}">'
+            f'<form class="js-async-form" action="/rename_playlist" method="post"><input type="hidden" name="nonce" value="{csrf}"><input type="hidden" name="revision" value="{v["rev"]}">'
             f'<input type="hidden" id="cs-rename-side" name="side" value="active"><input type="hidden" id="cs-rename-pid" name="pid" value="">'
             f'<input id="cs-rename-input" name="name" maxlength="100" required placeholder="Playlist name"><button class="pill-btn">Save name</button></form></div>'
             f'<div id="cs-dup-banner" class="dup-banner" hidden>'
@@ -478,6 +478,69 @@ def bg_queue_dock(hub, csrf="", show_bar=False):
     )
 
 
+def render_audit_panel(v, csrf):
+    audit_items = v.get("audit") or []
+    def _render_audit_card(item):
+        thumbs = item.get("thumbs") or []
+        thumb_html = "".join(
+            (f'<img class="audit-thumb" src="{esc(th["cover"])}" alt="" title="{esc(th.get("name",""))}">'
+             if th.get("cover") else
+             f'<span class="audit-thumb fallback" title="{esc(th.get("name",""))}">♪</span>')
+            for th in thumbs[:3]
+        ) or (cover_html(item.get("cover"), "audit-thumb"))
+        tag = esc(item.get("tag") or item.get("severity") or "REVIEW")
+        src_lbl = esc(item.get("src_label") or item.get("title") or "")
+        dst_lbl = esc(item.get("dst_label") or "")
+        badge_lbl = esc(item.get("badge") or "")
+        arrow_html = f'<span class="audit-arrow">→</span><span class="audit-dst">{dst_lbl}</span>' if dst_lbl else ""
+        badge_html = f'<span class="audit-prob">{badge_lbl}</span>' if badge_lbl else ""
+        merge_pick = ""
+        if item.get("kind") == "merge_playlists" and item.get("options"):
+            opts = "".join(
+                f'<option value="{esc(o["id"])}">{esc(o["name"])} ({o.get("count", 0)} songs)</option>'
+                for o in item["options"]
+            )
+            merge_pick = (
+                f'<div class="audit-merge-pick"><label>Final destination: '
+                f'<select class="audit-merge-sel" name="merge_target:{esc(item["id"])}">{opts}</select></label></div>'
+            )
+        direct_rm = (
+            f'<button type="button" class="pill-btn danger mini-dedupe-audit" data-dedupe-side="{esc(item.get("side","active"))}" '
+            f'data-dedupe-pid="{esc(item.get("pid",""))}" data-dedupe-uri="__all__" data-tip="Remove exact duplicates added by different users">✕ Remove</button>'
+            if item.get("kind") == "dedupe_all" else ""
+        )
+        return (
+            f'<div class="audit-card audit-visual sev-{esc(item.get("severity", "cleanup"))}">'
+            f'<label class="audit-visual-lbl">'
+            f'<input class="audit-chk" type="checkbox" name="perm" value="{esc(item["id"])}" aria-label="{esc(item.get("title",""))}">'
+            f'<div class="audit-thumbs">{thumb_html}</div>'
+            f'<div class="audit-flow">'
+            f'<div class="audit-top"><span class="audit-sev">{tag}</span>{badge_html}</div>'
+            f'<div class="audit-route"><span class="audit-src">{src_lbl}</span>{arrow_html}</div>'
+            f'{merge_pick}</div></label>{direct_rm}</div>'
+        )
+
+    audit_cards = "".join(_render_audit_card(item) for item in audit_items)
+    audit_form = (
+        f'<form id="audit-apply-form" class="js-async-form" action="/audit/apply" method="post">'
+        f'<input type="hidden" name="nonce" value="{csrf}"><input type="hidden" name="revision" value="{v["rev"]}">'
+        '<div class="audit-toolbar">'
+        '<button type="button" id="audit-select-all" class="pill-btn sub">Select all</button>'
+        f'<span class="note">{len(audit_items)} visual suggestion(s)</span></div>'
+        f'<div class="audit-list">{audit_cards}</div>'
+        '<div class="audit-actions">'
+        '<button class="button" name="mode" value="selected" data-tip="Apply checked suggestions">Apply selected</button>'
+        '<button class="button sub" name="mode" value="all" data-tip="Apply all suggestions">Apply all</button>'
+        '<input type="hidden" name="confirm_all" value="1">'
+        '</div></form>'
+    ) if audit_items else '<p class="note">Click <b>✨ Scan library</b> to view visual folder, genre, duplicate, merge, and sync suggestions.</p>'
+    scan_form = form(csrf, "audit", "✨ Scan library", '<input type="hidden" name="revision" value="' + v["rev"] + '">', kind="sub", attrs='class="js-async-form" data-tip="Scan Account 1 and Account 2 for visual suggestions"')
+    return (
+        '<details id="ai-audit-panel" class="acc-panel" open><summary><span class="sum-arrow">▾</span> Smart Library Advisor · Visual Suggestions</summary>'
+        + scan_form + audit_form + '</details>'
+    )
+
+
 def dashboard_library(hub, nav):
     v = hub.view
     csrf = nav["csrf"]
@@ -509,8 +572,8 @@ def dashboard_library(hub, nav):
     if has_both:
         html += (
             '<div class="transfer-bar">'
-            + f("transfer", "Transfer Account 1 → Account 2", '<input type="hidden" name="direction" value="forward">', attrs='id="transfer-form"')
-            + f("transfer", "⇄ Reverse (Account 2 → Account 1)", '<input type="hidden" name="direction" value="reverse">', kind="sub", attrs='id="reverse-transfer-form" data-tip="Copy playlists and songs from Account 2 into Account 1 without duplicates"')
+            + f("transfer", "Transfer Account 1 → Account 2", '<input type="hidden" name="direction" value="forward">', attrs='id="transfer-form" class="js-async-form"')
+            + f("transfer", "⇄ Reverse (Account 2 → Account 1)", '<input type="hidden" name="direction" value="reverse">', kind="sub", attrs='id="reverse-transfer-form" class="js-async-form" data-tip="Copy playlists and songs from Account 2 into Account 1 without duplicates"')
         )
         if v["backup"] and nav["role"] == "admin":
             html += f("recover", f"Use temporary snapshot (expires {v['backup']})", kind="sub")
@@ -549,7 +612,7 @@ def dashboard_library(hub, nav):
     ) or '<p class="note">Connect two or more Spotify accounts below to merge their songs and playlists into one chosen account.</p>'
     pool_opts = "".join(f'<option value="{esc(a["id"])}">{esc(a.get("email") or a["label"])}</option>' for a in pool)
     multi_form = (
-        f'<form id="multi-sync-form" action="/multi_sync" method="post">'
+        f'<form id="multi-sync-form" class="js-async-form" action="/multi_sync" method="post">'
         f'<input type="hidden" name="nonce" value="{csrf}"><input type="hidden" name="revision" value="{v["rev"]}">'
         '<div class="pool-list">'
         '<div class="pool-head"><strong>1. Select source accounts to sync songs from:</strong>'
@@ -568,60 +631,8 @@ def dashboard_library(hub, nav):
         + f("authorize", "+ Connect another Spotify account", '<input type="hidden" name="mode" value="pool">', kind="sub")
         + multi_form + '</details>'
     )
-
     if active:
-        audit_items = v.get("audit") or []
-        def _render_audit_card(item):
-            thumbs = item.get("thumbs") or []
-            thumb_html = "".join(
-                (f'<img class="audit-thumb" src="{esc(th["cover"])}" alt="" title="{esc(th.get("name",""))}">'
-                 if th.get("cover") else
-                 f'<span class="audit-thumb fallback" title="{esc(th.get("name",""))}">♪</span>')
-                for th in thumbs[:3]
-            ) or (cover_html(item.get("cover"), "audit-thumb"))
-            tag = esc(item.get("tag") or item.get("severity") or "REVIEW")
-            src_lbl = esc(item.get("src_label") or item.get("title") or "")
-            dst_lbl = esc(item.get("dst_label") or "")
-            badge_lbl = esc(item.get("badge") or "")
-            arrow_html = f'<span class="audit-arrow">→</span><span class="audit-dst">{dst_lbl}</span>' if dst_lbl else ""
-            badge_html = f'<span class="audit-prob">{badge_lbl}</span>' if badge_lbl else ""
-            direct_rm = (
-                f'<button type="button" class="pill-btn danger mini-dedupe-audit" data-dedupe-side="{esc(item.get("side","active"))}" '
-                f'data-dedupe-pid="{esc(item.get("pid",""))}" data-dedupe-uri="__all__" data-tip="Remove exact duplicates added by different users">✕ Remove</button>'
-                if item.get("kind") == "dedupe_all" else ""
-            )
-            return (
-                f'<div class="audit-card audit-visual sev-{esc(item.get("severity", "cleanup"))}">'
-                f'<label class="audit-visual-lbl">'
-                f'<input class="audit-chk" type="checkbox" name="perm" value="{esc(item["id"])}" aria-label="{esc(item.get("title",""))}">'
-                f'<div class="audit-thumbs">{thumb_html}</div>'
-                f'<div class="audit-flow">'
-                f'<div class="audit-top"><span class="audit-sev">{tag}</span>{badge_html}</div>'
-                f'<div class="audit-route"><span class="audit-src">{src_lbl}</span>{arrow_html}</div>'
-                f'</div></label>{direct_rm}</div>'
-            )
-
-        audit_cards = "".join(_render_audit_card(item) for item in audit_items)
-        audit_form = (
-            f'<form id="audit-apply-form" action="/audit/apply" method="post">'
-            f'<input type="hidden" name="nonce" value="{csrf}"><input type="hidden" name="revision" value="{v["rev"]}">'
-            '<div class="audit-toolbar">'
-            '<button type="button" id="audit-select-all" class="pill-btn sub">Select all</button>'
-            f'<span class="note">{len(audit_items)} visual suggestion(s)</span></div>'
-            f'<div class="audit-list">{audit_cards}</div>'
-            '<div class="audit-actions">'
-            '<button class="button" name="mode" value="selected" data-tip="Apply checked suggestions">Apply selected</button>'
-            '<button class="button sub" name="mode" value="all" data-tip="Apply all suggestions">Apply all</button>'
-            '<input type="hidden" name="confirm_all" value="1">'
-            '</div></form>'
-        ) if audit_items else '<p class="note">Click <b>✨ Scan library</b> to view visual folder, genre, duplicate, and sync suggestions.</p>'
-        html += (
-            '<details id="ai-audit-panel" class="acc-panel" open><summary><span class="sum-arrow">▾</span> Smart Library Advisor · Visual Suggestions</summary>'
-            + f("audit", "✨ Scan library", kind="sub", attrs='data-tip="Scan Account 1 and Account 2 for visual suggestions"')
-            + audit_form + '</details>'
-        )
-
-    if active:
+        html += render_audit_panel(v, csrf)
         html += ('<form id="dedupe-form" action="/dedupe_playlist" method="post" hidden>'
                  f'<input type="hidden" name="nonce" value="{csrf}">'
                  f'<input type="hidden" name="revision" value="{v["rev"]}">'
@@ -743,26 +754,26 @@ def dashboard_discover(hub, nav):
     html += '</details>'
 
     recs = v.get("recommendations") or []
-    rec_rows = []
+    rec_cards = []
     for r in recs:
         r_uri = esc(r.get("uri", ""))
+        play_b = f'<button type="button" class="mini-play" data-play-uri="{r_uri}" data-play-side="active" data-tip="Play song (Premium)">▶</button>'
+        q_b = f'<button type="button" class="mini-queue" aria-label="Add to queue" data-queue-uri="{r_uri}" data-play-side="active" data-tip="Add song to Spotify queue">{QUEUE_SVG}</button>'
         add_btn = f("discover/add_rec", "+ Add", '<input type="hidden" name="uri" value="' + r_uri + '">', kind="pill-btn", attrs='data-tip="Add song to destination account"')
-        rec_rows.append(
-            f'<tr><td><div class="tcell">{cover_html(r.get("cover"), "tcover")}'
-            f'<div class="tmeta"><strong>{esc(r.get("name",""))}</strong><small>{esc(r.get("artists",""))}</small></div></div></td>'
-            f'<td class="col-album"><span class="cell-clip">{esc(r.get("reason",""))}</span></td>'
-            f'<td class="col-dur">{esc(r.get("duration",""))}</td>'
-            f'<td class="col-act">{add_btn}</td></tr>'
+        rec_cards.append(
+            f'<div class="rec-card">'
+            f'<div class="rec-art">{cover_html(r.get("cover"), "rec-cover")}</div>'
+            f'<div class="rec-info"><strong>{esc(r.get("name",""))}</strong>'
+            f'<small>{esc(r.get("artists",""))}</small>'
+            f'<div class="rec-meta-row"><span class="genre-pill">{esc(r.get("reason","") or "Match")}</span>'
+            f'<span class="rec-dur">{esc(r.get("duration",""))}</span></div></div>'
+            f'<div class="rec-acts">{play_b}{q_b}{add_btn}</div></div>'
         )
-    rec_rows = "".join(rec_rows)
     html += (f'<details class="acc-panel" open><summary><span class="sum-arrow">▾</span> Similar Song Recommendations for {dst_label} Account</summary>'
-             '<p class="note">Finds songs matching your top artists and genres that are not yet saved on your destination account.</p>'
-             + f("discover/recommend", "Find similar songs", attrs='data-tip="Search Spotify catalog for fresh tracks similar to your library"'))
+             '<p class="note">Visual song picks matching your top artists and genres that are not yet saved on your destination account.</p>'
+             + f("discover/recommend", "✨ Find similar songs", attrs='data-tip="Search Spotify catalog for fresh tracks similar to your library"'))
     if recs:
-        html += ('<div class="table-wrap"><table class="sp-table">'
-                 '<colgroup><col class="w-title"><col class="w-album"><col class="w-dur"><col class="w-act"></colgroup>'
-                 '<thead><tr><th>Song</th><th class="col-album">Match</th><th class="col-dur">⏱</th><th class="col-act"></th></tr></thead>'
-                 f'<tbody>{rec_rows}</tbody></table></div>'
+        html += (f'<div class="rec-grid">{"".join(rec_cards)}</div>'
                  + f("discover/add_rec", f"Add all {len(recs)} songs to {dst_label}",
                      f'<input type="hidden" name="uri" value="__all__"><label>Add to destination:<select name="target">{pl_options}</select></label>'))
     html += '</details>'
@@ -1070,75 +1081,12 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
         if get and path == "/about":
             about_nav = {"csrf": session[1], "role": session[2], "email": session[3]} if session else None
             return dashboard_about(about_nav)
-        data = {}
-        if not get:
-            if request.headers.get("origin") != origin:
-                return message("Wrong origin.",403)
-            body = bytearray()
-            async for chunk in request.stream():
-                if len(body)+len(chunk)>24000:
-                    return message("Form too large.",413)
-                body.extend(chunk)
-            raw_qs = parse_qs(body.decode(errors="replace"))
-            data = {k:v[0] for k,v in raw_qs.items()}
-            if path == "/login":
-                attempts[:] = [t for t in attempts if t > now-300]
-                if len(attempts) >= 8:
-                    return message("Too many attempts. Wait five minutes.",429)
-                email_in = data.get("email", "").strip().casefold()
-                pw_in = data.get("password", "")
-                matched_admin = hub.verify_admin(email_in, pw_in, admin_email, password)
-                if matched_admin:
-                    role, user_email = "admin", matched_admin
-                else:
-                    user_email = hub.verify_user(email_in, pw_in)
-                    if not user_email:
-                        attempts.append(now)
-                        return message("Check your email and password.", 401)
-                    role = "user"
-                sid = secrets.token_urlsafe(32)
-                sessions[sid] = (now+43200, secrets.token_urlsafe(32), role, user_email)
-                response = go("/")
-                response.set_cookie(COOKIE,sid,secure=True,httponly=True,samesite="lax",max_age=43200)
-                return response
-        if get and path == "/callback":
-            q = request.query_params
-            state = pending.pop(q.get("state",""),None)
-            if not state or not q.get("code"):
-                return message("Expired or cancelled Spotify sign-in. Start again.")
-            _, verifier, cid, owner = state[:4]
-            mode = state[4] if len(state) > 4 else "slot"
-            try:
-                tokens = await run_in_threadpool(sp.exchange, {"grant_type":"authorization_code", "client_id":cid,
-                    "redirect_uri":sp.REDIRECT, "code":q["code"], "code_verifier":verifier})
-                api = sp.Spotify(cid,tokens)
-                p = await run_in_threadpool(api.call,"GET","/me")
-                if owner not in sessions:
-                    return message("Dashboard session ended. Sign in again.")
-                ticket = secrets.token_urlsafe(32)
-                p_email = (p.get("email") or "").strip()
-                p_tier = (p.get("product") or "").strip().capitalize()
-                confirms[ticket] = (time.monotonic()+300, {
-                    "client": cid, "label": sp.describe(p), "id": p["id"],
-                    "email": p_email, "tier": p_tier, "avatar": sp.cover_url(p),
-                    "token": api.refresh, "mode": mode,
-                })
-                response = go("/")
-                response.set_cookie("__Host-confirm",ticket,secure=True,httponly=True,samesite="lax",max_age=300)
-                return response
-            except (sp.SignInNeeded,sp.StopSync,sp.ApiError) as error:
-                return message(str(error))
-            except Exception:
-                return message("Could not complete Spotify authorization. Check settings and try again.")
-        if not session:
-            if path == "/status":
-                return Response(status_code=401, headers=HEADERS)
-            if not get:
-                return message("Please sign in again.",401)
+        def render_login_screen(err_msg="", code=200, email_val=""):
             has_admin_email = bool(hub.view.get("admin_email") or admin_email)
             email_req = "required" if has_admin_email else ""
             hint_note = ("" if has_admin_email else
                          '<p class="auth-hint">Leave email blank for initial Admin sign-in.</p>')
+            err_box = f'<div id="auth-login-err" class="auth-err" role="alert">{esc(err_msg)}</div>' if err_msg else ""
             mark_svg = '<img class="auth-mark auth-logo" src="/icon-192.png" width="54" height="54" alt="Mixport">'
             body = (
                 '<section class="landing-hero">'
@@ -1179,11 +1127,11 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 '</div></div></div>'
                 '<p class="note" id="demo-msg">Click <b>Transfer →</b> or <b>✕ Remove dup</b> above to preview Mixport live.</p>'
                 '</section>'
-                f'<div id="signin" class="auth-card">{mark_svg}<h1 class="auth-title">Welcome back</h1>'
-                f'<form id="login-form" class="auth-form" method="post" action="/login" data-require-email="{"1" if has_admin_email else "0"}">'
+                f'<div id="signin" class="auth-card">{mark_svg}<h1 class="auth-title">Welcome back</h1>{err_box}'
+                f'<form id="login-form" class="auth-form" method="post" action="/login" data-require-email="{"1" if has_admin_email else "0"}" data-has-err="{"1" if err_msg else "0"}">'
                 '<div id="auth-step-email" class="auth-step">'
                 f'<label class="auth-label" for="login-email">Email</label>'
-                f'<input id="login-email" class="auth-input" name="email" type="email" autocomplete="username" placeholder="name@domain.com" {email_req}>'
+                f'<input id="login-email" class="auth-input" name="email" type="email" autocomplete="username" placeholder="name@domain.com" value="{esc(email_val)}" {email_req}>'
                 '<div id="auth-email-err" class="auth-err" hidden></div>'
                 '<button type="button" id="auth-continue" class="auth-btn" hidden>Continue</button>'
                 f'{hint_note}</div>'
@@ -1200,7 +1148,74 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 '<button type="submit" id="auth-submit" class="auth-btn">Continue</button>'
                 '</div></form></div>'
             )
-            return page("Sign in to Mixport", body, auth_mode=True)
+            return page("Sign in to Mixport", body, code=code, auth_mode=True)
+
+        data = {}
+        if not get:
+            if request.headers.get("origin") != origin:
+                return message("Wrong origin.",403)
+            body = bytearray()
+            async for chunk in request.stream():
+                if len(body)+len(chunk)>24000:
+                    return message("Form too large.",413)
+                body.extend(chunk)
+            raw_qs = parse_qs(body.decode(errors="replace"))
+            data = {k:v[0] for k,v in raw_qs.items()}
+            if path == "/login":
+                attempts[:] = [t for t in attempts if t > now-300]
+                if len(attempts) >= 8:
+                    return render_login_screen("Too many attempts. Wait five minutes.", code=429, email_val=data.get("email", ""))
+                email_in = data.get("email", "").strip().casefold()
+                pw_in = data.get("password", "")
+                matched_admin = hub.verify_admin(email_in, pw_in, admin_email, password)
+                if matched_admin:
+                    role, user_email = "admin", matched_admin
+                else:
+                    user_email = hub.verify_user(email_in, pw_in)
+                    if not user_email:
+                        attempts.append(now)
+                        return render_login_screen("Check your email and password.", code=401, email_val=email_in)
+                    role = "user"
+                sid = secrets.token_urlsafe(32)
+                sessions[sid] = (now+43200, secrets.token_urlsafe(32), role, user_email)
+                response = go("/")
+                response.set_cookie(COOKIE,sid,secure=True,httponly=True,samesite="lax",max_age=43200)
+                return response
+        if get and path == "/callback":
+            q = request.query_params
+            state = pending.pop(q.get("state",""),None)
+            if not state or not q.get("code"):
+                return message("Expired or cancelled Spotify sign-in. Start again.")
+            _, verifier, cid, owner = state[:4]
+            mode = state[4] if len(state) > 4 else "slot"
+            try:
+                tokens = await run_in_threadpool(sp.exchange, {"grant_type":"authorization_code", "client_id":cid,
+                    "redirect_uri":sp.REDIRECT, "code":q["code"], "code_verifier":verifier})
+                api = sp.Spotify(cid,tokens)
+                p = await run_in_threadpool(api.call,"GET","/me")
+                if owner not in sessions:
+                    return message("Dashboard session ended. Sign in again.")
+                ticket = secrets.token_urlsafe(32)
+                p_email = (p.get("email") or "").strip()
+                p_tier = (p.get("product") or "").strip().capitalize()
+                confirms[ticket] = (time.monotonic()+300, {
+                    "client": cid, "label": sp.describe(p), "id": p["id"],
+                    "email": p_email, "tier": p_tier, "avatar": sp.cover_url(p),
+                    "token": api.refresh, "mode": mode,
+                })
+                response = go("/")
+                response.set_cookie("__Host-confirm",ticket,secure=True,httponly=True,samesite="lax",max_age=300)
+                return response
+            except (sp.SignInNeeded,sp.StopSync,sp.ApiError) as error:
+                return message(str(error))
+            except Exception:
+                return message("Could not complete Spotify authorization. Check settings and try again.")
+        if not session:
+            if path in ("/status", "/library_fragment") or request.headers.get("x-mixport-async") == "1":
+                return JSONResponse({"ok": False, "auth_required": True, "message": "Session expired. Please sign in again."}, status_code=401, headers=HEADERS)
+            if not get:
+                return go("/#signin")
+            return render_login_screen()
         csrf, role, user_email = session[1], session[2], session[3]
         nav = {"csrf": csrf, "role": role, "email": user_email}
         ticket = request.cookies.get("__Host-confirm","")
@@ -1219,6 +1234,7 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 return JSONResponse({
                     "active_html": render_canvas("active", active, v.get("preview") or {}, csrf, v["rev"], has_both, allow_g=bool(v.get("allow_generes")), transferred_ids=active_ids, transferred_names=opp_active),
                     "next_html": render_canvas("next", dest, v.get("next_preview") or {}, csrf, v["rev"], has_both, allow_g=bool(v.get("next_allow_generes")), transferred_ids=next_ids, transferred_names=opp_next),
+                    "audit_html": render_audit_panel(v, csrf) if active else "",
                     "rev": v["rev"],
                     "queue": hub.queue_items,
                     "seq": hub.completed_seq,
@@ -1236,6 +1252,8 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                     side = "active"
                 tok = await run_in_threadpool(hub.player_sdk_token, side)
                 return JSONResponse(tok, headers=HEADERS)
+            if path == "/login":
+                return go("/")
             if path not in ("/", "/genres", "/discover", "/settings"):
                 return message("Page unavailable.",404)
             if ticket in confirms:
@@ -1402,16 +1420,28 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
             hub.clear_errors()
             return go("/settings")
         elif path == "/audit":
+            if is_async:
+                jid = hub.submit_queued("audit", None, title="Scan library")
+                return JSONResponse({"ok": bool(jid), "job_id": jid, "queue": hub.queue_items, "seq": hub.completed_seq}, status_code=200 if jid else 409, headers=HEADERS)
             error = hub.submit("audit", None, data.get("revision", ""))
         elif path == "/audit/apply":
+            merge_targets = {k[len("merge_target:"):]: v for k, v in data.items() if k.startswith("merge_target:")}
             payload = {
                 "ids": raw_qs.get("perm", []),
                 "mode": data.get("mode", "selected"),
                 "confirm_all": data.get("confirm_all") == "1",
+                "merge_targets": merge_targets,
             }
+            if is_async:
+                jid = hub.submit_queued("audit_apply", payload, title="Apply library suggestions")
+                return JSONResponse({"ok": bool(jid), "job_id": jid, "queue": hub.queue_items, "seq": hub.completed_seq}, status_code=200 if jid else 409, headers=HEADERS)
             error = hub.submit("audit_apply", payload, data.get("revision", ""))
         elif path == "/multi_sync":
-            error = hub.submit("multi_sync", {"sources": raw_qs.get("sources", []), "target": data.get("target", "")}, data.get("revision", ""))
+            payload = {"sources": raw_qs.get("sources", []), "target": data.get("target", "")}
+            if is_async:
+                jid = hub.submit_queued("multi_sync", payload, title="Sync selected accounts")
+                return JSONResponse({"ok": bool(jid), "job_id": jid, "queue": hub.queue_items, "seq": hub.completed_seq}, status_code=200 if jid else 409, headers=HEADERS)
+            error = hub.submit("multi_sync", payload, data.get("revision", ""))
         elif path == "/pool/remove":
             error = hub.submit("remove_pool", {"id": data.get("id", "")}, data.get("revision", ""))
         elif path == "/dedupe_playlist":
@@ -1433,8 +1463,10 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 return JSONResponse({"ok": bool(jid), "job_id": jid, "queue": hub.queue_items, "seq": hub.completed_seq}, status_code=200 if jid else 409, headers=HEADERS)
             error = hub.submit("drop_folder", payload, data.get("revision", ""))
         elif path in ("/transfer","/recover","/cancel","/merge","/sync","/sync_target","/pause","/pause_target","/snapshot","/erase","/accept"):
-            if is_async and path in ("/sync", "/sync_target"):
-                jid = hub.submit_queued(path[1:], data.get("rules", ""), title="Sync library" if path == "/sync" else "Sync destination")
+            if is_async and path in ("/sync", "/sync_target", "/transfer"):
+                arg_val = {"direction": data.get("direction", "forward")} if path == "/transfer" else data.get("rules", "")
+                title_map = {"/sync": "Sync library", "/sync_target": "Sync Account 2", "/transfer": "Transfer library"}
+                jid = hub.submit_queued(path[1:], arg_val, title=title_map.get(path, "Task"))
                 return JSONResponse({"ok": bool(jid), "job_id": jid, "queue": hub.queue_items, "seq": hub.completed_seq}, status_code=200 if jid else 409, headers=HEADERS)
             if path in ("/snapshot", "/recover", "/erase", "/accept") and role != "admin":
                 return message("Admin login required for sensitive actions.", 403)

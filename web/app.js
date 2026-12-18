@@ -36,7 +36,9 @@ network();
 window.addEventListener("online", network);
 window.addEventListener("offline", network);
 window.addEventListener("pageshow", event => {
-  if (event.persisted) window.location.replace("/");
+  if (event.persisted) {
+    document.querySelectorAll("form button:disabled").forEach(b => { b.disabled = !navigator.onLine; });
+  }
 });
 
 // Preserve scroll position across form actions so the page doesn't jump to top
@@ -53,7 +55,7 @@ document.addEventListener("submit", event => {
   const f = event.target;
   if (f && ((f.classList && f.classList.contains("js-async-form")) || f.querySelector("button.js-async-form")) && document.querySelector("#spotify-shell")) {
     event.preventDefault();
-    enqueueFormAction(f);
+    enqueueFormAction(f, event.submitter);
     return;
   }
   sessionStorage.setItem("mixport_scroll", String(window.scrollY));
@@ -201,6 +203,18 @@ async function refreshLibraryCanvases() {
       const newSel = shell.querySelector(`.pl-row[data-side="${CSS.escape(selSide)}"][data-toggle="${CSS.escape(selGroup)}"]`);
       if (newSel) openPlaylistInCenter(newSel);
     }
+    if (data.audit_html) {
+      const oldAudit = document.querySelector("#ai-audit-panel");
+      if (oldAudit) {
+        const tmpA = document.createElement("div");
+        tmpA.innerHTML = data.audit_html;
+        const nextAudit = tmpA.firstElementChild;
+        if (nextAudit) {
+          oldAudit.replaceWith(nextAudit);
+          bindAuditPanel(nextAudit);
+        }
+      }
+    }
     renderBgQueue(data.queue, data.status, false);
     if (typeof data.seq === "number") bgLastSeq = data.seq;
   } catch (_) {}
@@ -212,6 +226,11 @@ function startBgPoller() {
     if (!navigator.onLine) return;
     try {
       const res = await fetch("/status", { credentials: "same-origin", cache: "no-store" });
+      if (res.status === 401) {
+        clearInterval(bgPollTimer);
+        bgPollTimer = null;
+        return;
+      }
       if (!res.ok) return;
       const data = await res.json();
       renderBgQueue(data.queue, data.status, data.busy);
@@ -236,10 +255,12 @@ function startBgPoller() {
 }
 if (document.querySelector("#busy")) startBgPoller();
 
-async function enqueueFormAction(formEl) {
+async function enqueueFormAction(formEl, submitter) {
   if (!formEl || !navigator.onLine) return;
   const action = formEl.getAttribute("action") || "";
-  const body = new URLSearchParams(new FormData(formEl));
+  const fd = new FormData(formEl);
+  if (submitter && submitter.name) fd.set(submitter.name, submitter.value || "");
+  const body = new URLSearchParams(fd);
   try {
     const res = await fetch(action, {
       method: "POST",
@@ -247,9 +268,13 @@ async function enqueueFormAction(formEl) {
       headers: { "Content-Type": "application/x-www-form-urlencoded", "X-Mixport-Async": "1" },
       body,
     });
+    if (res.status === 401) {
+      window.location.href = "/#signin";
+      return;
+    }
     if (res.ok) {
       const data = await res.json();
-      renderBgQueue(data.queue, "Queued in background…", true);
+      renderBgQueue(data.queue, "Queued in background — you will see the update in your library soon.", true);
       startBgPoller();
       if (action === "/create_playlist") {
         const inp = formEl.querySelector('input[name="name"]');
@@ -838,8 +863,17 @@ if (loginForm) {
   const submitBtn = document.querySelector("#auth-submit");
   const togglePw = document.querySelector("#auth-toggle-pw");
   if (stepEmail && stepPass && btnContinue && emailInput && passInput) {
+    const hasErr = loginForm.dataset.hasErr === "1";
     btnContinue.hidden = false;
-    stepPass.hidden = true;
+    stepPass.hidden = !hasErr;
+    if (hasErr && emailInput.value.trim()) {
+      stepEmail.hidden = true;
+      if (emailBar && emailShown) {
+        emailShown.textContent = emailInput.value.trim();
+        emailBar.hidden = false;
+      }
+      if (submitBtn) submitBtn.textContent = "Log in";
+    }
     const goToPassword = () => {
       const val = emailInput.value.trim();
       const reqEmail = loginForm.dataset.requireEmail === "1";
@@ -1467,21 +1501,29 @@ if (poolSelAll) {
     poolSelAll.textContent = allChecked ? "Select all" : "Clear all";
   });
 }
-const auditSelAll = document.querySelector("#audit-select-all");
-if (auditSelAll) {
-  auditSelAll.addEventListener("click", () => {
-    const boxes = Array.from(document.querySelectorAll('#audit-apply-form input[name="perm"]'));
-    const allChecked = boxes.length > 0 && boxes.every(b => b.checked);
-    boxes.forEach(b => { b.checked = !allChecked; });
-    auditSelAll.textContent = allChecked ? "Select all" : "Clear all";
+function bindAuditPanel(root) {
+  const scope = root || document;
+  const auditSelAll = scope.querySelector("#audit-select-all");
+  if (auditSelAll) {
+    auditSelAll.addEventListener("click", () => {
+      const boxes = Array.from(scope.querySelectorAll('#audit-apply-form input[name="perm"]'));
+      const allChecked = boxes.length > 0 && boxes.every(b => b.checked);
+      boxes.forEach(b => { b.checked = !allChecked; });
+      auditSelAll.textContent = allChecked ? "Select all" : "Clear all";
+    });
+  }
+  scope.querySelectorAll(".mini-dedupe-audit").forEach(btn => {
+    btn.addEventListener("click", event => {
+      event.stopPropagation();
+      submitDedupeAsync(btn.dataset.dedupeSide || "active", btn.dataset.dedupePid || "", btn.dataset.dedupeUri || "__all__");
+    });
+  });
+  scope.querySelectorAll(".audit-merge-sel").forEach(sel => {
+    sel.addEventListener("click", event => event.stopPropagation());
+    sel.addEventListener("change", event => event.stopPropagation());
   });
 }
-document.querySelectorAll(".mini-dedupe-audit").forEach(btn => {
-  btn.addEventListener("click", event => {
-    event.stopPropagation();
-    submitDedupeAsync(btn.dataset.dedupeSide || "active", btn.dataset.dedupePid || "", btn.dataset.dedupeUri || "__all__");
-  });
-});
+bindAuditPanel(document);
 
 // Interactive Landing Demo (No login or real Spotify API required)
 const demoSandbox = document.querySelector("#demo-sandbox");
