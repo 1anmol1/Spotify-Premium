@@ -1367,13 +1367,13 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
             mode = raw_mode if raw_mode in ("slot", "pool", "replace_active", "replace_next") else "slot"
             pending[state] = (now+600,verifier,cid,cookie,mode)
             return page("Connect Spotify",'<section>Approve access to read your library, add saves and follows, and edit playlists. Confirm the account after Spotify sends you back.<p><a class="button" href="'+esc(url)+'">Continue to Spotify ↗</a></p><a href="/">Cancel</a></section>')
+        is_async = request.headers.get("x-mixport-async") == "1"
         if path in ("/confirm","/discard"):
             record = confirms.pop(ticket,None)
             if not record:
                 return message("Confirmation expired. Start again.")
             error = hub.submit("connect", record[1]) if path=="/confirm" else ""
-        is_async = request.headers.get("x-mixport-async") == "1"
-        if path in ("/enable", "/enable_target"):
+        elif path in ("/enable", "/enable_target"):
             payload = {
                 "rules": data.get("rules", ""),
                 "allow_generes": data.get("allow_generes") == "1",
@@ -1406,12 +1406,12 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
             error = hub.submit("add_rec", {"uri": data.get("uri", ""), "target": data.get("target", "__liked__")}, data.get("revision", ""))
         elif path == "/discover/insights":
             error = hub.submit("insights", {"side": data.get("side", "active")}, data.get("revision", ""))
-        if path == "/undo":
+        elif path == "/undo":
             res = await run_in_threadpool(hub.cancel_or_undo, data.get("job_id", ""))
             res["queue"] = hub.queue_items
             res["seq"] = hub.completed_seq
             return JSONResponse(res, headers=HEADERS)
-        if path == "/move":
+        elif path == "/move":
             payload = {
                 "direction": data.get("direction", "forward"),
                 "kind": data.get("kind", ""),
