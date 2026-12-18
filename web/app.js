@@ -1274,21 +1274,26 @@ async function activateWebPlayer(sideOverride) {
     });
     webSdkPlayer.addListener("player_state_changed", st => { if (st) syncFromSdkState(st); });
     ["initialization_error", "authentication_error", "account_error", "playback_error"].forEach(ev => {
-      webSdkPlayer.addListener(ev, ({ message }) => {
-        setPlayerNote(ev === "account_error"
-          ? "Browser audio requires Spotify Premium. External controls and Open in Spotify ↗ still work."
-          : (message || `Browser player error (${ev}). Reconnect Spotify or use external playback.`));
+      webSdkPlayer.addListener(ev, () => {
+        if (ev === "account_error" || ev === "initialization_error" || ev === "authentication_error") {
+          disablePlaybackUI();
+        } else {
+          setPlayerNote("Playback unavailable on this device. Open in Spotify ↗ instead.");
+        }
       });
     });
     const ok = await webSdkPlayer.connect();
-    if (!ok) {
-      disconnectWebPlayer(true);
-      setPlayerNote("Could not connect browser player. Check browser DRM/autoplay settings or use an external Spotify device.");
-    }
-  } catch (err) {
-    disconnectWebPlayer(true);
-    setPlayerNote((err && err.message) || "Web Playback SDK unavailable.");
+    if (!ok) disablePlaybackUI();
+  } catch (_) {
+    disablePlaybackUI();
   }
+}
+
+function disablePlaybackUI() {
+  disconnectWebPlayer(true);
+  const bar = document.querySelector("#player-bar");
+  if (bar) bar.remove();
+  document.querySelectorAll(".mini-play, .mini-queue, #cs-play-pl, #sd-play, #sd-queue").forEach(el => el.remove());
 }
 
 function fmtMs(ms) {
@@ -1300,6 +1305,10 @@ function fmtMs(ms) {
 
 function renderPlayerUI(st) {
   if (!playerBar || !st) return;
+  if (st.eligible === false) {
+    disablePlaybackUI();
+    return;
+  }
   const cover = document.querySelector("#pb-cover");
   const title = document.querySelector("#pb-title");
   const artist = document.querySelector("#pb-artist");
@@ -1457,6 +1466,7 @@ if (playerBar) {
     });
   }
   if (pbWebSdkBtn) pbWebSdkBtn.addEventListener("click", () => activateWebPlayer());
+  if (navigator.onLine) refreshPlayerState();
 }
 
 const csPlayPlBtn = document.querySelector("#cs-play-pl");

@@ -918,6 +918,18 @@ class Tests(unittest.TestCase):
             self.assertIn("rec-grid", disc.text)
             self.assertIn("rec-card", disc.text)
 
+            # Free-tier only accounts omit web player bar and all play/queue buttons
+            website.state.hub.data["active"]["tier"] = "Free"
+            website.state.hub.data["next"]["tier"] = "Free"
+            website.state.hub.publish()
+            free_home = c.get("/").text
+            self.assertNotIn("player-bar", free_home)
+            self.assertNotIn("pb-web-sdk", free_home)
+            self.assertNotIn("cs-play-pl", free_home)
+            self.assertNotIn("sd-play", free_home)
+            self.assertNotIn("mini-play", free_home)
+            self.assertNotIn("mini-queue", free_home)
+
 
 if __name__=="__main__":
     unittest.main()
