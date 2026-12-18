@@ -83,6 +83,24 @@ class Hub:
         self.errors = []
         self.publish()
 
+    def add_access_request(self, item):
+        with self.lock:
+            reqs = self.data.setdefault("access_requests", [])
+            req_id = secrets.token_urlsafe(8)
+            entry = dict(item)
+            entry["id"] = req_id
+            entry["submitted_at"] = stamp()
+            reqs.insert(0, entry)
+            del reqs[50:]
+            self.save()
+            return entry
+
+    def dismiss_access_request(self, req_id):
+        with self.lock:
+            reqs = self.data.get("access_requests") or []
+            self.data["access_requests"] = [r for r in reqs if r.get("id") != req_id]
+            self.save()
+
     def step(self, pct, phase, done=0, total=0, item_id="", target_id="", job_id=""):
         pct_i = max(0, min(100, int(pct)))
         self.progress = {"pct": pct_i, "phase": phase, "done": done, "total": total,
@@ -137,6 +155,7 @@ class Hub:
         view["next_genre_summary"] = dest.get("genre_summary") or []
         view["next_rules"] = dest.get("rules", "")
         view["users"] = sorted((d.get("users") or {}).keys())
+        view["access_requests"] = list(d.get("access_requests") or [])
         view["admin_email"] = (d.get("admin_auth") or {}).get("email", "")
         pool_map = {}
         for a in list(d.get("pool") or []) + [d.get("active"), d.get("next")]:

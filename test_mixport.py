@@ -203,10 +203,31 @@ class Tests(unittest.TestCase):
         with TestClient(website, base_url=base,headers={"Origin":base}) as c:
             logged_out = c.get("/").text
             self.assertNotIn("Your library", logged_out)
-            self.assertIn("Welcome back", logged_out)
-            self.assertIn("auth-shell", logged_out)
-            self.assertIn("auth-continue", logged_out)
-            self.assertIn("auth-step-pass", logged_out)
+            self.assertNotIn('id="login-form"', logged_out)
+            self.assertIn("Interactive Demo", logged_out)
+            self.assertIn("Why Music Listeners Use Mixport", logged_out)
+            self.assertIn("/request-access", logged_out)
+            login_pg = c.get("/login").text
+            self.assertIn("Welcome back", login_pg)
+            self.assertIn("auth-shell", login_pg)
+            self.assertIn("auth-continue", login_pg)
+            self.assertIn("auth-step-pass", login_pg)
+            about_pub = c.get("/about")
+            self.assertEqual(about_pub.status_code, 200)
+            self.assertIn("What is Mixport?", about_pub.text)
+            req_pg = c.get("/request-access")
+            self.assertEqual(req_pg.status_code, 200)
+            self.assertIn("Request Access to Mixport", req_pg.text)
+            req_post = c.post("/request-access", data={
+                "full_name": "Alex Rivera",
+                "spotify_email": "alex@example.com",
+                "tier": "Spotify Premium",
+                "accounts_count": "2 accounts (Account 1 ↔ Account 2 Transfer)",
+                "use_case": "Transfer my playlists cleanly",
+                "consent": "1",
+            })
+            self.assertEqual(req_post.status_code, 200)
+            self.assertIn("Access request submitted", req_post.text)
             for path in app.STATIC:
                 r=c.get("/"+path)
                 self.assertEqual(r.status_code,200)
@@ -421,7 +442,8 @@ class Tests(unittest.TestCase):
                     if "friend@example.com" not in website.state.hub.view["users"]:
                         break
                     time.sleep(.02)
-                self.assertIn("Sign in to Mixport", user_c.get("/").text)
+                self.assertNotIn("Your library", user_c.get("/").text)
+                self.assertIn("Sign in to Mixport", user_c.get("/login").text)
 
             # Admin configures Admin Email + Password; login now requires Email + Password
             set_res = admin_c.post("/admin/credentials", data={

@@ -48,8 +48,22 @@ def page(title, body, code=200, nav=None, active_path="/", auth_mode=False, play
             )
         )
         nav_html = f'<nav class="top-nav" aria-label="Dashboard sections"><div class="nav-tabs">{tabs}</div><div class="nav-user">{role_badge}{logout_btn}</div></nav>'
+    elif not auth_mode:
+        pub_tabs = "".join(
+            f'<a href="{p}" class="nav-tab{" is-active" if active_path == p else ""}">{label}</a>'
+            for p, label in (
+                ("/", "Interactive Demo"),
+                ("/about", "About Mixport"),
+                ("/request-access", "Request Access"),
+                ("/privacy", "Privacy"),
+            )
+        )
+        nav_html = (
+            f'<nav class="top-nav" aria-label="Public navigation"><div class="nav-tabs">{pub_tabs}</div>'
+            '<div class="nav-user"><a href="/login" class="pill-btn nav-link-btn">Sign in</a></div></nav>'
+        )
     main_html = (
-        f'<main class="auth-shell">{body}<footer class="auth-foot"><a href="/about">Get to know Mixport</a> · <a href="/privacy">Privacy &amp; security</a> · '
+        f'<main class="auth-shell">{body}<footer class="auth-foot"><a href="/">Interactive Demo</a> · <a href="/request-access">Request Access</a> · <a href="/about">Get to know Mixport</a> · <a href="/privacy">Privacy &amp; security</a> · '
         '<a href="https://www.spotify.com/account/apps/">Manage Spotify access</a> · Mixport</footer></main>'
         if auth_mode else
         f'<main><header><a href="/" class="brand"><img src="/icon-192.png" width="38" height="38" alt="">Mixport</a>'
@@ -942,6 +956,20 @@ def dashboard_settings(hub, nav):
         html += '<p class="note">Optional: prepare a 1-hour encrypted snapshot before switching apps.</p>' + f("snapshot", "Prepare temporary snapshot", kind="sub")
     html += '</section>'
 
+    reqs = v.get("access_requests") or []
+    req_html = "".join(
+        f'<div class="user-row req-row"><div><strong>{esc(r.get("full_name",""))}</strong> · <code>{esc(r.get("spotify_email",""))}</code>'
+        f'<br><small>{esc(r.get("tier","Spotify"))} · {esc(r.get("accounts_count","1"))} · {esc(r.get("submitted_at",""))}'
+        + (f' · Contact: {esc(r["contact_email"])}' if r.get("contact_email") else "")
+        + f'</small><div class="note">{esc(r.get("use_case",""))}</div></div>'
+        + form(csrf, "admin/requests/dismiss", "Dismiss",
+               f'<input type="hidden" name="revision" value="{v["rev"]}"><input type="hidden" name="next" value="/settings"><input type="hidden" name="id" value="{esc(r.get("id",""))}">',
+               kind="pill-btn sub")
+        + '</div>'
+        for r in reqs
+    ) or '<p class="note">No pending access requests yet.</p>'
+    html += f'<section id="admin-requests-panel"><h2>Pending Access Requests ({len(reqs)})</h2><p class="note">Users who submitted the public Request Access form with their Spotify name and email.</p>{req_html}</section>'
+
     html += ('<section><h2>Disconnect &amp; Erase Data (Admin Only)</h2>'
              '<p>Remove all local/database Spotify connections, user accounts, rules, snapshots, and state.</p>'
              + f("erase", "Disconnect and erase", '<label>Type ERASE<input name="decision" required pattern="ERASE"></label>', "danger")
@@ -1110,6 +1138,14 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
             name = path[1:]
             return Response((ROOT/"web"/name).read_bytes(), media_type=STATIC[name],
                             headers=HEADERS)
+        now = time.monotonic()
+        for store in (sessions, pending, confirms):
+            for key, value in list(store.items()):
+                if value[0] <= now:
+                    del store[key]
+        cookie = request.cookies.get(COOKIE, "")
+        session = sessions.get(cookie)
+        pub_nav = {"csrf": session[1], "role": session[2], "email": session[3]} if session else None
         if get and path == "/privacy":
             return page("Privacy & Security", """<section>
 <h2>1. Operator &amp; Access Scope</h2>
@@ -1130,39 +1166,34 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
 <li><strong>Temporary Data:</strong> Pending destination accounts expire after 24 hours; temporary migration snapshots expire after 1 hour; completed transfers automatically delete the old account's local refresh token.</li>
 <li><strong>Your Controls:</strong> Remove individual users immediately in Settings, pause automatic hourly checks on Auto-Categorize, or run <strong>Settings &amp; Admin → Disconnect &amp; Erase Data</strong> (<code>ERASE</code>) to delete all stored connections, rules, and user accounts. You may also revoke app access anytime at <a href="https://www.spotify.com/account/apps/">Spotify Account Apps</a>.</li>
 </ul>
-<p><a class="button" href="/">Back to Library</a></p></section>""")
-        now = time.monotonic()
-        for store in (sessions, pending, confirms):
-            for key, value in list(store.items()):
-                if value[0] <= now:
-                    del store[key]
-        cookie = request.cookies.get(COOKIE, "")
-        session = sessions.get(cookie)
+<p><a class="button" href="/">Back to Mixport</a></p></section>""", nav=pub_nav, active_path="/privacy")
         if get and path == "/about":
-            about_nav = {"csrf": session[1], "role": session[2], "email": session[3]} if session else None
-            return dashboard_about(about_nav)
-        def render_login_screen(err_msg="", code=200, email_val=""):
-            has_admin_email = bool(hub.view.get("admin_email") or admin_email)
-            email_req = "required" if has_admin_email else ""
-            hint_note = ("" if has_admin_email else
-                         '<p class="auth-hint">Leave email blank for initial Admin sign-in.</p>')
-            err_box = f'<div id="auth-login-err" class="auth-err" role="alert">{esc(err_msg)}</div>' if err_msg else ""
-            mark_svg = '<img class="auth-mark auth-logo" src="/icon-192.png" width="54" height="54" alt="Mixport">'
+            return dashboard_about(pub_nav)
+
+        def render_landing_page():
             body = (
                 '<section class="landing-hero">'
                 '<div class="landing-brand">'
-                '<img src="/icon-192.png" width="44" height="44" class="auth-logo" alt="Mixport">'
-                '<div><span class="role-tag">Mixport · Spotify Library Workspace</span>'
+                '<img src="/icon-192.png" width="52" height="52" class="auth-logo" alt="Mixport">'
+                '<div><span class="role-tag">Mixport · Personal Spotify Library Workspace</span>'
                 '<h1>Your music library, organized your way.</h1></div></div>'
-                '<p class="landing-sub">Transfer your Spotify library between Account 1 and Account 2, combine playlists, review exact duplicate songs from different users, and keep your collection organized automatically.</p>'
+                '<p class="landing-sub">Transfer your Spotify library between Account 1 and Account 2 without duplicates, merge conflicting playlists with new songs only, organize genres into a clean <b>Generes</b> folder, combine everything into <b>Library mix</b>, and clean exact duplicate tracks.</p>'
+                '<div class="promo-pills">'
+                '<span class="promo-pill">✓ Official Spotify OAuth PKCE</span>'
+                '<span class="promo-pill">✓ Encrypted Vault Storage</span>'
+                '<span class="promo-pill">✓ Installable Mobile PWA</span>'
+                '<span class="promo-pill">✓ Zero Password Sharing</span>'
+                '</div>'
                 '<div class="landing-cta">'
-                '<a href="#demo-sandbox" class="button">Try interactive demo</a>'
-                '<a href="#signin" class="pill-btn sub nav-link-btn">Sign in</a>'
-                '<a href="/about" class="pill-btn sub nav-link-btn">How it works</a>'
+                '<a href="#demo-sandbox" class="button">Try Interactive Demo</a>'
+                '<a href="/request-access" class="pill-btn nav-link-btn">Request Access</a>'
+                '<a href="/login" class="pill-btn sub nav-link-btn">Sign In</a>'
+                '<a href="/about" class="pill-btn sub nav-link-btn">About Mixport</a>'
                 '</div></section>'
                 '<section id="demo-sandbox" class="demo-sandbox">'
-                '<div class="stage-head"><h2>Interactive Demo · Sample Libraries</h2>'
-                '<small>Explore transfers, duplicate cleanup, and transfer previews before signing in.</small></div>'
+                '<div class="stage-head"><h2>Interactive Demo · Live Sample Libraries</h2>'
+                '<small>Test transfers, same-name conflict merging, duplicate cleanup, and Library mix before requesting access.</small>'
+                '<button type="button" class="pill-btn sub demo-btn" id="demo-reset" data-demo-act="reset">↻ Reset Demo</button></div>'
                 '<div class="demo-stats" id="demo-stats">'
                 '<div class="demo-stat"><span>Selected songs</span><strong id="demo-sel">1,250</strong></div>'
                 '<div class="demo-stat"><span>Already available</span><strong id="demo-avail">210</strong></div>'
@@ -1175,18 +1206,86 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 '<div class="canvas-head"><div class="acct-top"><span class="avatar fallback">A</span>'
                 '<div class="acct-id"><span class="role-tag">Account 1 <span class="tier-pill tier-premium">Premium</span></span><strong>alex.demo@mixport.app</strong></div></div></div>'
                 '<div class="pl-list about-mini-list">'
-                '<div class="pl-group" id="demo-pl-1"><div class="pl-row is-selected"><span class="heart-tile">' + HEART_SVG + '</span><div class="pl-meta"><strong>Liked Songs</strong><small>1,250 songs</small></div><button type="button" class="pill-btn sub demo-btn" data-demo-act="transfer">Transfer →</button></div></div>'
-                '<div class="pl-group has-problem" id="demo-pl-dup"><div class="pl-row"><span class="pl-thumb fallback">♪</span><div class="pl-meta"><strong>Roadtrip Mix</strong><small>24 songs</small><div class="pl-prob-row" id="demo-dup-pills"><span class="pl-prob-pill is-dup">⚠ 2 dup</span><span class="pl-prob-pill is-diff">⚠ Diff users</span></div></div><button type="button" class="pill-btn danger demo-btn" id="demo-rm-dup" data-demo-act="dedupe">✕ Remove dup</button></div></div>'
+                '<div class="pl-group" id="demo-pl-1"><div class="pl-row is-selected"><span class="heart-tile">' + HEART_SVG + '</span><div class="pl-meta"><strong>Liked Songs</strong><small>1,250 songs</small></div><button type="button" class="pill-btn sub demo-btn" id="demo-xfer-btn" data-demo-act="transfer">Transfer →</button></div></div>'
+                '<div class="pl-group has-problem" id="demo-pl-dup"><div class="pl-row"><span class="pl-thumb fallback">♪</span><div class="pl-meta"><strong>Roadtrip Mix</strong><small id="demo-dup-count">24 songs</small><div class="pl-prob-row" id="demo-dup-pills"><span class="pl-prob-pill is-dup">⚠ 2 dup</span><span class="pl-prob-pill is-diff">⚠ Diff users</span></div></div><button type="button" class="pill-btn danger demo-btn" id="demo-rm-dup" data-demo-act="dedupe">✕ Remove dup</button></div></div>'
+                '<div class="pl-group" id="demo-pl-conflict"><div class="pl-row"><span class="pl-thumb fallback">♪</span><div class="pl-meta"><strong>Gym Mix</strong><small>18 songs · 4 new vs Account 2</small></div><button type="button" class="pill-btn sub demo-btn" id="demo-merge-btn" data-demo-act="merge_conflict">Merge →</button></div></div>'
+                '<div class="pl-group generes-ask mix-ask" id="demo-mix-ask"><div class="ask-head"><span class="mix-tile">♫</span><div class="pl-meta"><strong>Create Library mix?</strong><small>Combine all songs into one private playlist</small></div><button type="button" class="pill-btn demo-btn" id="demo-mix-btn" data-demo-act="library_mix">✓ Create</button></div></div>'
                 '</div></div>'
                 '<div class="canvas">'
                 '<div class="canvas-head"><div class="acct-top"><span class="avatar fallback">B</span>'
                 '<div class="acct-id"><span class="role-tag">Account 2 <span class="tier-pill tier-free">Free</span></span><strong>alex.alt@mixport.app</strong></div></div></div>'
                 '<div class="pl-list about-mini-list" id="demo-dest-list">'
                 '<div class="pl-group"><div class="pl-row"><span class="heart-tile">' + HEART_SVG + '</span><div class="pl-meta"><strong>Liked Songs</strong><small id="demo-dest-count">210 songs</small></div></div></div>'
-                '<div class="pl-group is-transferred" id="demo-dest-pl" hidden><div class="pl-row"><span class="pl-thumb fallback">♪</span><div class="pl-meta"><strong>Roadtrip Mix</strong><small>Transferred without duplicates</small></div></div></div>'
+                '<div class="pl-group" id="demo-dest-gym"><div class="pl-row"><span class="pl-thumb fallback">♪</span><div class="pl-meta"><strong>Gym Mix</strong><small id="demo-dest-gym-count">14 songs · Original</small></div></div></div>'
+                '<div class="pl-group is-transferred" id="demo-dest-pl" hidden><div class="pl-row"><span class="pl-thumb fallback">♪</span><div class="pl-meta"><strong>Roadtrip Mix</strong><small>Merged without duplicates</small></div></div></div>'
+                '<div class="pl-group is-transferred" id="demo-dest-mix" hidden><div class="pl-row"><span class="mix-tile">♫</span><div class="pl-meta"><strong>Library mix</strong><small>1,288 unique songs combined</small></div></div></div>'
                 '</div></div></div>'
-                '<p class="note" id="demo-msg">Click <b>Transfer →</b> or <b>✕ Remove dup</b> above to preview Mixport live.</p>'
+                '<p class="note" id="demo-msg">Click <b>Transfer →</b>, <b>✕ Remove dup</b>, <b>Merge →</b>, or <b>✓ Create</b> above to preview Mixport live.</p>'
                 '</section>'
+                '<section class="promo-grid-sec">'
+                '<h2>Why Music Listeners Use Mixport</h2>'
+                '<div class="promo-grid">'
+                '<div class="promo-card"><span class="promo-ico">⇄</span><h3>Side-by-Side Account Transfers</h3><p>Drag and drop Liked Songs or playlists between Account 1 and Account 2 with live progress, duplicate skipping, and instant Undo.</p></div>'
+                '<div class="promo-card"><span class="promo-ico">⚠</span><h3>Same-Name Conflict Merging</h3><p>When a playlist name already exists on the destination, Mixport asks first and adds only the new songs into the original playlist.</p></div>'
+                '<div class="promo-card"><span class="promo-ico">📁</span><h3>Generes Folder &amp; Library Mix</h3><p>Auto-organize songs into single-word genre playlists inside your <b>Generes</b> folder or combine your whole library into <b>Library mix</b>.</p></div>'
+                '<div class="promo-card"><span class="promo-ico">📱</span><h3>Installable Mobile PWA</h3><p>Install Mixport on Android or iPhone home screens with background task queues, offline detection, and encrypted server storage.</p></div>'
+                '</div>'
+                '<div class="promo-banner">'
+                '<div><h3>Ready to manage your Spotify library?</h3><p class="note">Personal API access is invite-only (up to 5 authorized users). Submit your Spotify details to request access or sign in if already approved.</p></div>'
+                '<div class="landing-cta"><a href="/request-access" class="button">Request Access</a><a href="/login" class="pill-btn sub nav-link-btn">Sign In</a></div>'
+                '</div></section>'
+            )
+            return page("Mixport · Interactive Spotify Library Manager", body, active_path="/")
+
+        def render_request_access_page(err_msg="", ok_msg="", vals=None, code=200):
+            vals = vals or {}
+            err_box = f'<div class="auth-err" role="alert">{esc(err_msg)}</div>' if err_msg else ""
+            if ok_msg:
+                body = (
+                    '<section class="req-card">'
+                    '<span class="role-tag">Request Received</span>'
+                    '<h2>Access request submitted</h2>'
+                    f'<p>{esc(ok_msg)}</p>'
+                    '<p class="note">Once the Admin adds your Spotify name and email to the Spotify Developer Dashboard and provisions your login, you can sign in at <a href="/login">/login</a>.</p>'
+                    '<div class="landing-cta"><a href="/" class="button">Back to Interactive Demo</a><a href="/about" class="pill-btn sub nav-link-btn">About Mixport</a></div>'
+                    '</section>'
+                )
+                return page("Request Access · Mixport", body, active_path="/request-access")
+            tier_opts = "".join(
+                f'<option value="{esc(t)}"{" selected" if vals.get("tier") == t else ""}>{esc(t)}</option>'
+                for t in ("Spotify Premium", "Spotify Family / Duo", "Spotify Student", "Spotify Free")
+            )
+            acct_opts = "".join(
+                f'<option value="{esc(a)}"{" selected" if vals.get("accounts_count") == a else ""}>{esc(a)}</option>'
+                for a in ("1 account (Organize & Dedupe)", "2 accounts (Account 1 ↔ Account 2 Transfer)", "3+ accounts (Multi-Account Sync)")
+            )
+            body = (
+                '<section class="req-card">'
+                '<span class="role-tag">Invite-Only Personal API</span>'
+                '<h2>Request Access to Mixport</h2>'
+                '<p class="note">Spotify Personal API apps support a limited set of authorized listeners. Provide your exact Spotify profile details below so the Admin can approve your account.</p>'
+                f'{err_box}'
+                '<form method="post" action="/request-access" class="req-form">'
+                f'<label>Full Name (as shown on Spotify) *<input name="full_name" maxlength="80" required placeholder="e.g. Alex Rivera" value="{esc(vals.get("full_name",""))}"></label>'
+                f'<label>Spotify Account Email *<input name="spotify_email" type="email" maxlength="120" required placeholder="spotify-email@example.com" value="{esc(vals.get("spotify_email",""))}"></label>'
+                f'<label>Contact Email (if different)<input name="contact_email" type="email" maxlength="120" placeholder="optional@example.com" value="{esc(vals.get("contact_email",""))}"></label>'
+                f'<label>Spotify Subscription Tier<select name="tier">{tier_opts}</select></label>'
+                f'<label>Accounts to Manage<select name="accounts_count">{acct_opts}</select></label>'
+                f'<label>Primary Use Case / Notes *<textarea name="use_case" rows="3" maxlength="400" required placeholder="e.g. Transfer Liked Songs & playlists to a new account, organize Generes folder, remove duplicates.">{esc(vals.get("use_case",""))}</textarea></label>'
+                '<label class="chk"><input type="checkbox" name="consent" value="1" required> I understand Mixport uses official Spotify OAuth PKCE and only stores encrypted tokens for approved users.</label>'
+                '<div class="landing-cta"><button type="submit" class="button">Submit Access Request</button><a href="/login" class="pill-btn sub nav-link-btn">Already approved? Sign in</a></div>'
+                '</form></section>'
+            )
+            return page("Request Access · Mixport", body, code=code, active_path="/request-access")
+
+        def render_login_screen(err_msg="", code=200, email_val=""):
+            has_admin_email = bool(hub.view.get("admin_email") or admin_email)
+            email_req = "required" if has_admin_email else ""
+            hint_note = ("" if has_admin_email else
+                         '<p class="auth-hint">Leave email blank for initial Admin sign-in.</p>')
+            err_box = f'<div id="auth-login-err" class="auth-err" role="alert">{esc(err_msg)}</div>' if err_msg else ""
+            mark_svg = '<img class="auth-mark auth-logo" src="/icon-192.png" width="54" height="54" alt="Mixport">'
+            body = (
                 f'<div id="signin" class="auth-card">{mark_svg}<h1 class="auth-title">Welcome back</h1>{err_box}'
                 f'<form id="login-form" class="auth-form" method="post" action="/login" data-require-email="{"1" if has_admin_email else "0"}" data-has-err="{"1" if err_msg else "0"}">'
                 '<div id="auth-step-email" class="auth-step">'
@@ -1206,7 +1305,9 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 '<button type="button" id="auth-toggle-pw" class="auth-eye" aria-label="Show password" data-tip="Show password">👁</button>'
                 '</div>'
                 '<button type="submit" id="auth-submit" class="auth-btn">Continue</button>'
-                '</div></form></div>'
+                '</div></form>'
+                '<p class="auth-hint"><a href="/request-access">Need access? Request an invite</a> · <a href="/">← Interactive Demo</a></p>'
+                '</div>'
             )
             return page("Sign in to Mixport", body, code=code, auth_mode=True)
 
@@ -1221,6 +1322,20 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 body.extend(chunk)
             raw_qs = parse_qs(body.decode(errors="replace"))
             data = {k:v[0] for k,v in raw_qs.items()}
+            if path == "/request-access":
+                full_name = data.get("full_name", "").strip()[:80]
+                sp_email = data.get("spotify_email", "").strip().casefold()[:120]
+                c_email = data.get("contact_email", "").strip().casefold()[:120]
+                tier = data.get("tier", "Spotify Premium").strip()[:40]
+                accts = data.get("accounts_count", "1 account").strip()[:60]
+                use_case = data.get("use_case", "").strip()[:400]
+                consent = data.get("consent") == "1"
+                vals = {"full_name": full_name, "spotify_email": sp_email, "contact_email": c_email,
+                        "tier": tier, "accounts_count": accts, "use_case": use_case}
+                if not full_name or "@" not in sp_email or not use_case or not consent:
+                    return render_request_access_page("Complete all required fields (name, valid Spotify email, use case, and policy consent).", vals=vals, code=400)
+                hub.add_access_request(vals)
+                return render_request_access_page(ok_msg=f"Thank you, {full_name}! Your request for {sp_email} has been queued for Admin review.")
             if path == "/login":
                 attempts[:] = [t for t in attempts if t > now-300]
                 if len(attempts) >= 8:
@@ -1273,8 +1388,14 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
         if not session:
             if path in ("/status", "/library_fragment") or request.headers.get("x-mixport-async") == "1":
                 return JSONResponse({"ok": False, "auth_required": True, "message": "Session expired. Please sign in again."}, status_code=401, headers=HEADERS)
+            if get and path == "/request-access":
+                return render_request_access_page()
+            if get and path == "/login":
+                return render_login_screen()
+            if get and path == "/":
+                return render_landing_page()
             if not get:
-                return go("/#signin")
+                return go("/login")
             return render_login_screen()
         csrf, role, user_email = session[1], session[2], session[3]
         nav = {"csrf": csrf, "role": role, "email": user_email}
@@ -1312,6 +1433,20 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                     side = "active"
                 tok = await run_in_threadpool(hub.player_sdk_token, side)
                 return JSONResponse(tok, headers=HEADERS)
+            if path == "/request-access":
+                full_name = data.get("full_name", "").strip()[:80]
+                sp_email = data.get("spotify_email", "").strip().casefold()[:120]
+                c_email = data.get("contact_email", "").strip().casefold()[:120]
+                tier = data.get("tier", "Spotify Premium").strip()[:40]
+                accts = data.get("accounts_count", "1 account").strip()[:60]
+                use_case = data.get("use_case", "").strip()[:400]
+                consent = data.get("consent") == "1"
+                vals = {"full_name": full_name, "spotify_email": sp_email, "contact_email": c_email,
+                        "tier": tier, "accounts_count": accts, "use_case": use_case}
+                if not full_name or "@" not in sp_email or not use_case or not consent:
+                    return render_request_access_page("Complete all required fields (name, valid Spotify email, use case, and policy consent).", vals=vals, code=400)
+                hub.add_access_request(vals)
+                return render_request_access_page(ok_msg=f"Thank you, {full_name}! Your request for {sp_email} has been queued for Admin review.")
             if path == "/login":
                 return go("/")
             if path not in ("/", "/genres", "/discover", "/settings"):
@@ -1482,6 +1617,11 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
             if role != "admin":
                 return message("Admin login required.", 403)
             hub.clear_errors()
+            return go("/settings")
+        elif path == "/admin/requests/dismiss":
+            if role != "admin":
+                return message("Admin login required.", 403)
+            hub.dismiss_access_request(data.get("id", ""))
             return go("/settings")
         elif path == "/audit":
             if is_async:
