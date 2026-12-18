@@ -310,6 +310,7 @@ class Tests(unittest.TestCase):
         with TestClient(website, base_url=base, headers={"Origin": base}) as c:
             self.assertEqual(c.get("/status").status_code, 401)
             login = c.post("/login", data={"password": self.passwd})
+            self.assertIn("js-toggle-pw", c.get("/settings").text)
             self.assertEqual(login.status_code, 200)
             st = c.get("/status")
             self.assertEqual(st.status_code, 200)
@@ -388,6 +389,7 @@ class Tests(unittest.TestCase):
         website = app.build(self.client, base, self.passwd, self.key, self.root)
         with TestClient(website, base_url=base, headers={"Origin": base}) as c:
             login = c.post("/login", data={"password": self.passwd})
+            self.assertIn("js-toggle-pw", c.get("/settings").text)
             nonce = re.search('name="nonce" value="([^"]+)"', login.text)[1]
             self.assertNotIn(self.passwd, login.text)
             bad = c.post("/authorize", data={"nonce": nonce, "client": "b" * 32, "admin_password": "wrong"})

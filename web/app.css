@@ -666,6 +666,8 @@ body.auth-body { background: #121212; }
 }
 .auth-btn:hover { background: #3be477; transform: scale(1.015); }
 .auth-pass-wrap { position: relative; margin-bottom: 18px; }
+label .auth-pass-wrap { margin-bottom: 0; }
+.auth-pass-wrap input,
 .auth-pass-wrap .auth-input { margin: 0; padding-right: 46px; }
 .auth-eye {
   position: absolute; right: 6px; top: 50%; transform: translateY(-50%);

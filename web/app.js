@@ -1064,7 +1064,6 @@ if (loginForm) {
   const emailInput = document.querySelector("#login-email");
   const passInput = document.querySelector("#login-password");
   const submitBtn = document.querySelector("#auth-submit");
-  const togglePw = document.querySelector("#auth-toggle-pw");
   if (stepEmail && stepPass && btnContinue && emailInput && passInput) {
     const hasErr = loginForm.dataset.hasErr === "1";
     btnContinue.hidden = false;
@@ -1119,16 +1118,20 @@ if (loginForm) {
         goToPassword();
       }
     });
-    if (togglePw) {
-      togglePw.addEventListener("click", () => {
-        const show = passInput.type === "password";
-        passInput.type = show ? "text" : "password";
-        togglePw.setAttribute("aria-label", show ? "Hide password" : "Show password");
-        togglePw.setAttribute("data-tip", show ? "Hide password" : "Show password");
-      });
-    }
   }
 }
+
+document.addEventListener("click", event => {
+  const btn = event.target.closest(".js-toggle-pw, #auth-toggle-pw");
+  if (!btn) return;
+  const wrap = btn.closest(".auth-pass-wrap");
+  const inp = wrap && wrap.querySelector("input");
+  if (!inp) return;
+  const show = inp.type === "password";
+  inp.type = show ? "text" : "password";
+  btn.setAttribute("aria-label", show ? "Hide password" : "Show password");
+  btn.setAttribute("data-tip", show ? "Hide password" : "Show password");
+});
 
 // Long-hold tooltips clamped strictly inside the viewport
 (() => {

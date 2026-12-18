@@ -116,6 +116,14 @@ def avatar_html(url, label, tip=""):
     return f'<span class="avatar fallback" aria-hidden="true"{tip_attr}>{ch}</span>'
 
 
+def pw_input(attrs_html, btn_id=""):
+    bid = f' id="{esc(btn_id)}"' if btn_id else ""
+    return (
+        f'<div class="auth-pass-wrap"><input {attrs_html}>'
+        f'<button type="button"{bid} class="auth-eye js-toggle-pw" aria-label="Show password" data-tip="Show password">👁</button></div>'
+    )
+
+
 def cover_html(url, cls="cover"):
     if url and url.startswith("https://"):
         return f'<img class="{cls}" src="{esc(url)}" alt="" loading="lazy">'
@@ -903,7 +911,7 @@ def dashboard_settings(hub, nav):
         html += ('<section><h2>Admin Access Required</h2>'
                  f'<p>Signed in as <b>{esc(nav["email"])}</b> (standard user). Admin authentication is required for User Management, Developer API changes, Snapshots, and Data Erasure.</p>'
                  + form(csrf, "admin/unlock", "Unlock Admin session",
-                        '<label>Admin dashboard password<input name="admin_password" type="password" autocomplete="current-password" required></label>')
+                        '<label>Admin dashboard password' + pw_input('name="admin_password" type="password" autocomplete="current-password" required') + '</label>')
                  + '</section>')
         return page("Settings & Admin", html, nav=nav, active_path="/settings", player_bar=render_player_bar(v, csrf))
 
@@ -951,15 +959,15 @@ def dashboard_settings(hub, nav):
              + esc(v.get("admin_email") or "Not set yet") + '</b>.</p>'
              + f("admin/credentials", "Save Admin login",
                  '<label>Admin email<input name="admin_email" type="email" required value="' + esc(v.get("admin_email") or "") + '" placeholder="admin@example.com"></label>'
-                 '<label>New Admin password (optional, min 8 chars)<input name="new_password" type="password" minlength="8" autocomplete="new-password"></label>'
-                 '<label>Current Admin password (required)<input name="current_password" type="password" autocomplete="current-password" required></label>')
+                 '<label>New Admin password (optional, min 8 chars)' + pw_input('name="new_password" type="password" minlength="8" autocomplete="new-password"') + '</label>'
+                 '<label>Current Admin password (required)' + pw_input('name="current_password" type="password" autocomplete="current-password" required') + '</label>')
              + '</section>')
 
     html += ('<section><h2>Admin · Manage App Users</h2>'
              '<p>Add email and password credentials for people allowed to use Library &amp; Auto-Categorize pages. Passwords are stored salted &amp; hashed inside the encrypted vault.</p>'
              + f("admin/users/add", "Add user account",
                  '<label>User email<input name="email" type="email" required placeholder="user@example.com"></label>'
-                 '<label>User password (min 8 chars)<input name="user_password" type="password" minlength="8" autocomplete="new-password" required></label>')
+                 '<label>User password (min 8 chars)' + pw_input('name="user_password" type="password" minlength="8" autocomplete="new-password" required') + '</label>')
              + f'<div class="user-list">{user_rows}</div></section>')
 
     html += ('<section><h2>Change Spotify Developer API (Admin Only)</h2>'
@@ -968,7 +976,7 @@ def dashboard_settings(hub, nav):
              + form(csrf, "authorize", "Authorize replacement developer app",
                     '<input type="hidden" name="revision" value="' + v["rev"] + '">'
                     '<label>Replacement Client ID (32 hex chars)<input name="client" pattern="[a-fA-F0-9]{32}" required></label>'
-                    '<label>Admin dashboard password<input name="admin_password" type="password" autocomplete="current-password" required></label>'))
+                    '<label>Admin dashboard password' + pw_input('name="admin_password" type="password" autocomplete="current-password" required') + '</label>'))
     if v["active"]:
         html += '<p class="note">Optional: prepare a 1-hour encrypted snapshot before switching apps.</p>' + f("snapshot", "Prepare temporary snapshot", kind="sub")
     html += '</section>'
@@ -1317,11 +1325,8 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 '<button type="button" id="auth-change-email" class="auth-link-btn">Change</button>'
                 '</div>'
                 '<label class="auth-label" for="login-password">Password</label>'
-                '<div class="auth-pass-wrap">'
-                '<input id="login-password" class="auth-input" name="password" type="password" autocomplete="current-password" required>'
-                '<button type="button" id="auth-toggle-pw" class="auth-eye" aria-label="Show password" data-tip="Show password">👁</button>'
-                '</div>'
-                '<button type="submit" id="auth-submit" class="auth-btn">Continue</button>'
+                + pw_input('id="login-password" class="auth-input" name="password" type="password" autocomplete="current-password" required', btn_id="auth-toggle-pw")
+                + '<button type="submit" id="auth-submit" class="auth-btn">Continue</button>'
                 '</div></form>'
                 '<p class="auth-hint"><a href="/request-access">Need access? Request an invite</a> · <a href="/">← Interactive Demo</a></p>'
                 '</div>'
