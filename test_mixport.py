@@ -1130,6 +1130,33 @@ class Tests(unittest.TestCase):
             self.assertIn("api_usage", st)
             self.assertIn("prediction", st["api_usage"])
 
+    def test_duo_blend_and_friends_promotion(self):
+        self.connect("target", "b" * 32)
+        self.old.items = [track("a"), track("b")]
+        self.new.items = [track("b"), track("c")]
+        self.h.perform("duo_blend", {"name": "Besties Mix", "mode": "blend", "target_scope": "both"})
+        old_mix = [p for p in self.old.playlists.values() if p["name"] == "Besties Mix"]
+        new_mix = [p for p in self.new.playlists.values() if p["name"] == "Besties Mix"]
+        self.assertEqual(len(old_mix), 1)
+        self.assertEqual(len(new_mix), 1)
+        self.assertEqual(sorted(old_mix[0]["songs"]), [track("a"), track("b"), track("c")])
+        self.assertEqual(sorted(new_mix[0]["songs"]), [track("a"), track("b"), track("c")])
+        self.assertIn("Besties Mix", self.h.status)
+
+        base = "https://example.test"
+        website = app.build(self.client, base, self.passwd, self.key, self.root)
+        website.state.hub.data = self.h.data
+        website.state.hub.open = self.h.open
+        website.state.hub.publish()
+        with TestClient(website, base_url=base, headers={"Origin": base}) as c:
+            landing = c.get("/").text
+            self.assertIn("Built for Friends, Couples &amp; Best Friends", landing)
+            self.assertIn("copy-invite-btn", landing)
+            c.post("/login", data={"password": self.passwd})
+            disc = c.get("/discover").text
+            self.assertIn("Friends, Couples &amp; Best Friends", disc)
+            self.assertIn("duo_blend", disc)
+
 
 if __name__=="__main__":
     unittest.main()

@@ -1903,6 +1903,20 @@ if (demoSandbox) {
   });
 }
 
+const copyInviteBtn = document.querySelector("#copy-invite-btn");
+if (copyInviteBtn) {
+  copyInviteBtn.addEventListener("click", async () => {
+    const inviteUrl = `${window.location.origin}/request-access`;
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      copyInviteBtn.textContent = "Invite link copied ✓";
+    } catch (_) {
+      copyInviteBtn.textContent = inviteUrl;
+    }
+    setTimeout(() => { copyInviteBtn.textContent = "🔗 Copy Invite Link for Friends"; }, 3000);
+  });
+}
+
 const scrollTopBtn = document.getElementById("scroll-top-btn");
 if (scrollTopBtn) {
   const syncScrollTopBtn = () => {

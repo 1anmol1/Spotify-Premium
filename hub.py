@@ -255,7 +255,7 @@ class Hub:
                 if time.monotonic() < self.last_click + 15 and self.last_click:
                     return "Wait 15 seconds between manual jobs."
                 self.last_click = time.monotonic()
-            elif job in ("move", "create_playlist", "dedupe_playlist", "add_rec", "rename_playlist", "search_catalog", "remove_pool", "audit", "audit_apply"):
+            elif job in ("move", "create_playlist", "dedupe_playlist", "add_rec", "rename_playlist", "search_catalog", "remove_pool", "audit", "audit_apply", "duo_blend"):
                 if time.monotonic() < self.last_click + 2 and self.last_click:
                     return "Wait a moment before the next move."
                 self.last_click = time.monotonic()
@@ -992,6 +992,25 @@ class Hub:
                         dest["preview"] = sp.preview_library(t_api, t_profile, prev_cache=dest.get("preview"))
                 except Exception:
                     pass
+        if job == "duo_blend":
+            if not dest:
+                raise sp.StopSync("Connect Account 2 first to create a Friends / Couples Blend.")
+            api1, prof1 = self.open(active)
+            api2, prof2 = self.open(dest)
+            b_name = (arg or {}).get("name") or "Us · Couples Blend"
+            b_mode = (arg or {}).get("mode") or "blend"
+            b_scope = (arg or {}).get("target_scope") or "both"
+            res = sp.build_duo_blend(api1, prof1, api2, prof2, name=b_name, mode=b_mode, target_scope=b_scope, progress=self.step)
+            try:
+                if b_scope in ("active", "both"):
+                    d["preview"] = sp.preview_library(api1, prof1, prev_cache=d.get("preview"))
+                if b_scope in ("next", "both"):
+                    dest["preview"] = sp.preview_library(api2, prof2, prev_cache=dest.get("preview"))
+            except Exception as err:
+                self.record_error("duo_blend_preview", err)
+            self.status = res["message"]
+            d["last"] = stamp()
+            return
         if job == "audit":
             self.step(35, "Auditing library and generating suggestions…")
             active_state = {**d, **(active or {})}

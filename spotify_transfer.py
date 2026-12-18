@@ -1749,3 +1749,86 @@ def merge_two_playlists(api, profile, keep_pid, drop_pid):
             "message": f"Merged '{drop_pl.get('name', 'playlist')}' into '{keep_pl.get('name', 'playlist')}' (+{len(to_add)} songs)."}
 
 
+def build_duo_blend(api1, prof1, api2, prof2, name="Us · Couples Blend", mode="blend", target_scope="both", progress=None):
+    """Create or update a shared Blend playlist for friends, couples, or best friends without duplicates."""
+    clean_name = (name or "Us · Couples Blend").strip()[:80] or "Us · Couples Blend"
+    if progress:
+        progress(20, "Reading Account 1 & Account 2 favorites…")
+
+    def _gather(api, prof):
+        seen, out = set(), []
+        res_t = api.call("GET", "/me/tracks?limit=50") or {}
+        for row in res_t.get("items") or []:
+            u = item_uri((row or {}).get("track") or {}, ["track"])
+            if u and u not in seen:
+                seen.add(u)
+                out.append(u)
+        pls = [p for p in (api.call("GET", "/me/playlists?limit=20") or {}).get("items") or []
+               if p and p.get("id") and (p.get("owner") or {}).get("id") == prof["id"]
+               and (p.get("name") or "").strip().casefold() != clean_name.casefold()]
+        for p in pls[:3]:
+            for row in playlist_rows(api, p["id"]):
+                u = item_uri(entry(row), ["track"])
+                if u and u not in seen and not row.get("is_local"):
+                    seen.add(u)
+                    out.append(u)
+        return out
+
+    u1 = _gather(api1, prof1)
+    u2 = _gather(api2, prof2)
+    set1, set2 = set(u1), set(u2)
+    shared = [u for u in u1 if u in set2]
+    union_n = max(len(set1 | set2), 1)
+    match_pct = int(round((len(shared) * 100.0) / union_n))
+
+    if mode == "shared":
+        chosen = shared[:100]
+    else:
+        chosen = list(shared)
+        cset = set(chosen)
+        i, j = 0, 0
+        while len(chosen) < 80 and (i < len(u1) or j < len(u2)):
+            if i < len(u1):
+                if u1[i] not in cset:
+                    cset.add(u1[i])
+                    chosen.append(u1[i])
+                i += 1
+            if len(chosen) < 80 and j < len(u2):
+                if u2[j] not in cset:
+                    cset.add(u2[j])
+                    chosen.append(u2[j])
+                j += 1
+
+    if not chosen:
+        raise StopSync("No overlapping or available tracks found yet. Sync both accounts and try again.")
+
+    targets = []
+    if target_scope in ("active", "both"):
+        targets.append((api1, prof1, "Account 1"))
+    if target_scope in ("next", "both") and prof2["id"] != prof1["id"]:
+        targets.append((api2, prof2, "Account 2"))
+    if not targets:
+        targets.append((api1, prof1, "Account 1"))
+
+    if progress:
+        progress(65, f"Building '{clean_name}' ({len(chosen)} songs)…")
+    labels = []
+    for api, prof, lbl in targets:
+        pl, created = create_playlist_unique(api, prof, clean_name, in_generes=False)
+        pid = pl["id"]
+        existing = set() if created else {entry(r).get("uri") for r in playlist_rows(api, pid) if entry(r).get("uri")}
+        missing = [u for u in chosen if u not in existing]
+        for group in batches(missing, 100):
+            api.call("POST", f"/playlists/{pid}/items", {"uris": group})
+        labels.append(lbl)
+    if progress:
+        progress(100, f"Created '{clean_name}'")
+    return {
+        "name": clean_name,
+        "count": len(chosen),
+        "shared_count": len(shared),
+        "match_pct": match_pct,
+        "message": f"Saved '{clean_name}' ({len(chosen)} songs · {len(shared)} shared · {match_pct}% match) on {' & '.join(labels)}.",
+    }
+
+

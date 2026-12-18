@@ -907,6 +907,29 @@ def dashboard_discover(hub, nav):
         html += '<h3>Recently Played</h3>' + render_table(ins["recent"], "recent", "active", bool(v["next"]), playable=playable)
     html += '</details>'
 
+    has_both = bool(v.get("active") and v.get("next"))
+    if has_both:
+        u1_uris = {t.get("uri") for t in ((v.get("preview") or {}).get("liked") or []) if t.get("uri")}
+        u2_uris = {t.get("uri") for t in ((v.get("next_preview") or {}).get("liked") or []) if t.get("uri")}
+        shared_n = len(u1_uris & u2_uris)
+        duo_note = f'<span class="duo-match-pill">❤️ {shared_n} shared Liked Songs detected</span>' if shared_n else '<span class="duo-match-pill">🎧 Ready to blend both libraries</span>'
+        duo_form = f("duo_blend", "✨ Create Shared Blend",
+                     '<label>Playlist name<input name="name" maxlength="80" value="Us · Couples Blend" placeholder="e.g. Us · Couples Blend, Besties Mix"></label>'
+                     '<label>Blend style<select name="mode">'
+                     '<option value="blend">Blend both libraries (shared + alternating favorites)</option>'
+                     '<option value="shared">Only songs we both have in common</option></select></label>'
+                     '<label>Save playlist to<select name="target_scope">'
+                     '<option value="both">Both Account 1 &amp; Account 2</option>'
+                     '<option value="active">Account 1 only</option>'
+                     '<option value="next">Account 2 only</option></select></label>',
+                     attrs='class="js-async-form" data-tip="Build a shared playlist for couples, best friends, or friends"')
+    else:
+        duo_note = '<p class="note">Connect your partner or best friend as <b>Account 2</b> on <a href="/">Library &amp; Transfer</a> to build a shared Blend playlist together.</p>'
+        duo_form = ""
+    html += ('<details class="acc-panel" open><summary><span class="sum-arrow">▾</span> 💑 Friends, Couples &amp; Best Friends · Shared Blend</summary>'
+             '<p class="note">Combine favorites from Account 1 and Account 2 into a Couples Mix, Best Friends Mix, or Roadtrip Playlist—with duplicates skipped automatically.</p>'
+             + duo_note + duo_form + '</details>')
+
     active_pls = (v.get("preview") or {}).get("playlists", [])
     has_active_mix = any((p.get("name") or "").strip().casefold() == "library mix" for p in active_pls)
     mix_btn_label = "Update Library mix" if has_active_mix else "✓ Create Library mix"
@@ -1345,7 +1368,20 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 '<div class="demo-live-bar"><span class="bg-dot"></span><span id="demo-msg">Click <b>→</b> on Liked Songs, <b>✕ Remove</b> on Roadtrip Mix, <b>→</b> on Gym Mix, <b>→</b> on Tauba Tauba, or <b>✓ Create</b> Library mix.</span></div>'
                 '</section>'
                 + about_screens_html()
-                + '<section class="promo-grid-sec">'
+                + '<section class="friends-promo-sec">'
+                '<h2>Built for Friends, Couples &amp; Best Friends</h2>'
+                '<p class="note">Music is better together. Share Mixport with your partner, best friend, or group to combine playlists and clean shared mixes.</p>'
+                '<div class="promo-grid">'
+                '<div class="promo-card"><span class="promo-ico">💑</span><h3>Couples Blend</h3><p>Combine both partners’ favorite tracks into one synchronized <b>Us · Couples Blend</b> playlist saved on both Spotify accounts.</p></div>'
+                '<div class="promo-card"><span class="promo-ico">👯</span><h3>Best Friends Swap</h3><p>Compare Account 1 and Account 2 side-by-side, see shared songs, and swap playlists with automatic new-songs-only conflict merging.</p></div>'
+                '<div class="promo-card"><span class="promo-ico">🚗</span><h3>Roadtrip &amp; Squad Mixes</h3><p>Build a shared friend-group playlist or clean exact duplicate songs added by different users in collaborative playlists in 1 click.</p></div>'
+                '<div class="promo-card"><span class="promo-ico">🔗</span><h3>Try Together in Seconds</h3><p>Send your Mixport invite link so your friend or partner can request access with their Spotify name and email.</p></div>'
+                '</div>'
+                '<div class="landing-cta">'
+                '<button type="button" id="copy-invite-btn" class="button">🔗 Copy Invite Link for Friends</button>'
+                '<a href="/request-access" class="pill-btn nav-link-btn">Request Access Together</a>'
+                '</div></section>'
+                '<section class="promo-grid-sec">'
                 '<h2>Why Music Listeners Use Mixport</h2>'
                 '<div class="promo-grid">'
                 '<div class="promo-card"><span class="promo-ico">⇄</span><h3>Side-by-Side Account Transfers</h3><p>Drag and drop Liked Songs or playlists between Account 1 and Account 2 with live progress, duplicate skipping, and instant Undo.</p></div>'
@@ -1757,6 +1793,16 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 return message("Admin login required.", 403)
             hub.dismiss_access_request(data.get("id", ""))
             return go("/settings")
+        elif path == "/duo_blend":
+            payload = {
+                "name": data.get("name", "Us · Couples Blend"),
+                "mode": data.get("mode", "blend"),
+                "target_scope": data.get("target_scope", "both"),
+            }
+            if is_async:
+                jid = hub.submit_queued("duo_blend", payload, title=f"Blend: {payload['name'][:28]}")
+                return JSONResponse({"ok": bool(jid), "job_id": jid, "queue": hub.queue_items, "seq": hub.completed_seq}, status_code=200 if jid else 409, headers=HEADERS)
+            error = hub.submit("duo_blend", payload, data.get("revision", ""))
         elif path == "/audit":
             if is_async:
                 jid = hub.submit_queued("audit", None, title="Scan library")
