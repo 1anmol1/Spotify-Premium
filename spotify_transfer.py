@@ -313,8 +313,9 @@ def annotate_playlist_tracks(rows):
     return cards, {"dup_count": dup_count, "diff_user_dups": diff_user_dups, "diff_user_names": sorted(diff_users_all)}
 
 
-def preview_library(api, profile, limit=50, playlist_items=25):
-    """Fetch lightweight cover art, counts, and playlist tracks for dashboard display."""
+def preview_library(api, profile, limit=50, playlist_items=25, prev_cache=None):
+    """Fetch cover art, counts, and playlist tracks, reusing unchanged snapshot_id caches to minimize API calls."""
+    old_by_id = {pl.get("id"): pl for pl in ((prev_cache or {}).get("playlists") or []) if pl and pl.get("id")}
     playlists = []
     res_p = api.call("GET", f"/me/playlists?limit={limit}") or {}
     loaded = 0
@@ -324,18 +325,30 @@ def preview_library(api, profile, limit=50, playlist_items=25):
         owner = p.get("owner") or {}
         owner_id = owner.get("id", "")
         meta = p.get("items") or p.get("tracks") or {}
-        pl_tracks = []
-        dup_summary = {"dup_count": 0, "diff_user_dups": 0, "diff_user_names": []}
-        if loaded < playlist_items and owner_id != "spotify":
-            loaded += 1
-            try:
-                rows = api.call("GET", f"/playlists/{p['id']}/items?limit=25&additional_types=track,episode") or {}
-                pl_tracks, dup_summary = annotate_playlist_tracks(rows.get("items") or [])
-            except Exception:
-                pass
+        snap_id = p.get("snapshot_id") or ""
+        cached_pl = old_by_id.get(p["id"])
+        if (cached_pl and snap_id and cached_pl.get("snapshot_id") == snap_id
+                and cached_pl.get("tracks") is not None):
+            pl_tracks = cached_pl.get("tracks") or []
+            dup_summary = {
+                "dup_count": cached_pl.get("dup_count", 0),
+                "diff_user_dups": cached_pl.get("diff_user_dups", 0),
+                "diff_user_names": cached_pl.get("diff_user_names") or [],
+            }
+        else:
+            pl_tracks = []
+            dup_summary = {"dup_count": 0, "diff_user_dups": 0, "diff_user_names": []}
+            if loaded < playlist_items and owner_id != "spotify":
+                loaded += 1
+                try:
+                    rows = api.call("GET", f"/playlists/{p['id']}/items?limit=25&additional_types=track,episode") or {}
+                    pl_tracks, dup_summary = annotate_playlist_tracks(rows.get("items") or [])
+                except Exception:
+                    pass
         playlists.append({
             "id": p["id"],
             "uri": p.get("uri") or ("spotify:playlist:" + p["id"]),
+            "snapshot_id": snap_id,
             "name": (p.get("name") or "Playlist")[:60],
             "cover": cover_url(p),
             "owned": owner_id == profile["id"],
@@ -694,7 +707,7 @@ def rename_playlist(api, profile, pid, new_name):
     return clean
 
 
-def transfer_item(src_api, dst_api, dst_profile, kind, item_id, target_pid=None, progress=None):
+def transfer_item(src_api, dst_api, dst_profile, kind, item_id, target_pid=None, progress=None, dests=None):
     """Copy a single track or playlist without creating duplicate playlists or songs."""
     if kind == "track":
         uri = item_id if item_id.startswith("spotify:") else f"spotify:track:{item_id}"
@@ -751,7 +764,8 @@ def transfer_item(src_api, dst_api, dst_profile, kind, item_id, target_pid=None,
         if progress:
             progress(40, f"Loaded {len(src_uris)} songs from {src_name}…")
         norm = src_name.casefold()
-        dests = [p for p in pages(dst_api, "/me/playlists?limit=50") if p and (p.get("owner") or {}).get("id") == dst_profile["id"]]
+        if dests is None:
+            dests = [p for p in pages(dst_api, "/me/playlists?limit=50") if p and (p.get("owner") or {}).get("id") == dst_profile["id"]]
         match = next((p for p in dests if (p.get("name") or "").strip().casefold() == norm), None)
         if match:
             pid = match["id"]
@@ -935,9 +949,11 @@ def sync_genres(api, profile, state, commit, progress=None, live=None):
         owner_obj = p.get("owner") or {}
         owner_id = owner_obj.get("id", "")
         old_pl = old_pls.get(pl_id) or {}
+        snap_id = p.get("snapshot_id") or ""
         cached_tr = old_pl.get("tracks") or []
         dup_sum = {"dup_count": old_pl.get("dup_count", 0), "diff_user_dups": old_pl.get("diff_user_dups", 0), "diff_user_names": old_pl.get("diff_user_names") or []}
-        if not cached_tr and owner_id != "spotify" and not (p.get("description") or "").startswith(prefix):
+        same_snap = bool(snap_id and old_pl.get("snapshot_id") == snap_id and cached_tr)
+        if not same_snap and not cached_tr and owner_id != "spotify" and not (p.get("description") or "").startswith(prefix):
             try:
                 rows = api.call("GET", f"/playlists/{pl_id}/items?limit=25&additional_types=track,episode") or {}
                 cached_tr, dup_sum = annotate_playlist_tracks(rows.get("items") or [])
@@ -946,6 +962,7 @@ def sync_genres(api, profile, state, commit, progress=None, live=None):
         preview_pls.append({
             "id": pl_id,
             "uri": p.get("uri") or ("spotify:playlist:" + pl_id),
+            "snapshot_id": snap_id,
             "name": (p.get("name") or "Playlist")[:60],
             "cover": cover_url(p),
             "owned": owner_id == profile["id"],
@@ -1168,10 +1185,10 @@ def _safe_devices(api):
         return []
 
 
-def player_state(api):
-    """Return current Spotify playback state and devices, handling Free/inactive accounts gracefully."""
+def player_state(api, profile=None, include_devices=True):
+    """Return current Spotify playback state and devices, reusing profile to avoid redundant /me calls."""
     try:
-        me = api.call("GET", "/me") or {}
+        me = profile if isinstance(profile, dict) else (api.call("GET", "/me") or {})
         product = (me.get("product") or "").casefold()
         if product and product != "premium":
             return {
@@ -1184,7 +1201,7 @@ def player_state(api):
                 "message": "Spotify Free account: remote playback control requires Spotify Premium. Use Open in Spotify ↗ instead.",
             }
         pb = api.call("GET", "/me/player?additional_types=track,episode")
-        devices = _safe_devices(api)
+        devices = _safe_devices(api) if include_devices else []
         if not pb:
             return {
                 "ok": True,
@@ -1238,7 +1255,7 @@ def player_state(api):
         }
 
 
-def player_command(api, cmd, arg=None):
+def player_command(api, cmd, arg=None, profile=None):
     """Control eligible Spotify Connect playback using official Web API endpoints."""
     arg = arg or {}
     dev_id = (arg.get("device_id") or "").strip()
@@ -1295,7 +1312,7 @@ def player_command(api, cmd, arg=None):
             api.call("PUT", "/me/player", {"device_ids": [dev_id], "play": True})
         else:
             return {"ok": False, "message": "Unsupported player command."}
-        st = player_state(api)
+        st = player_state(api, profile=profile, include_devices=False)
         st["ok"] = True
         return st
     except StopSync:

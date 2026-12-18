@@ -68,6 +68,7 @@ class Hub:
         self.queue_items = []
         self.cancelled_jobs = set()
         self.undo_specs = {}
+        self._tok_cache = {}
         self.completed_seq = 0
         self.due = time.time() + 3600
         self.expire()
@@ -342,9 +343,17 @@ class Hub:
         def rotate(token):
             account["token"] = token
             self.save()
-        api = sp.Spotify(account["client"], {"access_token": "", "expires_in": 0}, rotate)
+        ck = (account["client"], account["token"])
+        cached = self._tok_cache.get(ck)
+        if cached and cached[1] > time.monotonic() + 60:
+            init_tok = {"access_token": cached[0], "expires_in": int(cached[1] - time.monotonic()) + 60}
+        else:
+            init_tok = {"access_token": "", "expires_in": 0}
+        api = sp.Spotify(account["client"], init_tok, rotate)
         api.refresh = account["token"]
         profile = api.call("GET", "/me")
+        if api.access:
+            self._tok_cache[(account["client"], api.refresh)] = (api.access, api.expires)
         if profile["id"] != account["id"]:
             raise sp.StopSync("Unexpected listener. Authorize the intended Spotify account again.")
         if isinstance(profile, dict):
@@ -539,11 +548,13 @@ class Hub:
                     except Exception as err:
                         self.record_error("move_same", err)
                 _move_prog(90, "Refreshing library…")
-                prev = sp.preview_library(api, prof)
-                if acct is dest:
-                    dest["preview"] = prev
-                else:
-                    d["preview"] = prev
+                if self.jobs.empty():
+                    prev_c = dest.get("preview") if acct is dest else d.get("preview")
+                    prev = sp.preview_library(api, prof, prev_cache=prev_c)
+                    if acct is dest:
+                        dest["preview"] = prev
+                    else:
+                        d["preview"] = prev
                 if job_id and (res.get("added_uris") or removed_src):
                     self.undo_specs[job_id] = {
                         "kind": "track", "direction": direction, "uri": item_id,
@@ -573,11 +584,13 @@ class Hub:
                 cmap = d.setdefault("rev_copies" if direction == "reverse" else "copies", {})
                 cmap[item_id] = res["pid"]
             _remove_from_preview(src_prev, kind, item_id)
-            dst_prev = sp.preview_library(dst_api, dst_profile)
-            if direction == "reverse":
-                d["preview"] = dst_prev
-            else:
-                dest["preview"] = dst_prev
+            if self.jobs.empty():
+                dst_cache = d.get("preview") if direction == "reverse" else dest.get("preview")
+                dst_prev = sp.preview_library(dst_api, dst_profile, prev_cache=dst_cache)
+                if direction == "reverse":
+                    d["preview"] = dst_prev
+                else:
+                    dest["preview"] = dst_prev
             if job_id and (res.get("added_uris") or res.get("created_new")):
                 self.undo_specs[job_id] = {
                     "kind": kind, "direction": direction,
@@ -649,7 +662,7 @@ class Hub:
             if in_generes:
                 (dest if acct is dest else d)["allow_generes"] = True
             self.step(80, "Refreshing library…")
-            prev = sp.preview_library(api, profile)
+            prev = sp.preview_library(api, profile, prev_cache=(dest.get("preview") if acct is dest else d.get("preview")))
             if acct is dest:
                 dest["preview"] = prev
             else:
@@ -665,7 +678,7 @@ class Hub:
             api, profile = self.open(acct)
             self.step(50, "Renaming playlist…")
             clean = sp.rename_playlist(api, profile, pid, name)
-            prev = sp.preview_library(api, profile)
+            prev = sp.preview_library(api, profile, prev_cache=(dest.get("preview") if acct is dest else d.get("preview")))
             if acct is dest:
                 dest["preview"] = prev
             else:
@@ -710,7 +723,7 @@ class Hub:
             else:
                 res = sp.transfer_item(src_api, dst_api, dst_prof, "playlist", src_id, progress=self.step)
             self.step(90, "Refreshing library…")
-            prev = sp.preview_library(dst_api, dst_prof)
+            prev = sp.preview_library(dst_api, dst_prof, prev_cache=(dest.get("preview") if dst_acct is dest else d.get("preview")))
             if dst_acct is dest:
                 dest["preview"] = prev
             else:
@@ -862,7 +875,7 @@ class Hub:
                 self.status = f"Account 2: categorized {count} songs across {lists} genre playlists."
             else:
                 self.step(50, "Loading destination covers…")
-                dest["preview"] = sp.preview_library(t_api, t_profile)
+                dest["preview"] = sp.preview_library(t_api, t_profile, prev_cache=dest.get("preview"))
                 self.status = "Destination library loaded."
             d["last"] = stamp()
             return
@@ -894,7 +907,7 @@ class Hub:
                 self.status = f"Categorized {count} songs across {lists} genre playlists."
             else:
                 self.step(40, "Loading playlists and covers…")
-                d["preview"] = sp.preview_library(api, profile)
+                d["preview"] = sp.preview_library(api, profile, prev_cache=d.get("preview"))
                 self.status = "Connection checked. Enable auto-categorization to organize likes."
             if dest and job == "sync":
                 try:
@@ -902,7 +915,7 @@ class Hub:
                     if dest.get("auto"):
                         sp.sync_genres(t_api, t_profile, dest, self.save, live=self.push_live)
                     else:
-                        dest["preview"] = sp.preview_library(t_api, t_profile)
+                        dest["preview"] = sp.preview_library(t_api, t_profile, prev_cache=dest.get("preview"))
                 except Exception:
                     pass
         if job == "audit":
@@ -931,13 +944,19 @@ class Hub:
                 raise sp.StopSync("Check the permission box on at least one suggestion before applying.")
             applied_ids = set()
             notes = []
+            opened = {}
+            def _get_open(s_key, acct_obj):
+                if s_key not in opened:
+                    opened[s_key] = self.open(acct_obj)
+                return opened[s_key]
+
             for idx_c, item in enumerate(chosen, 1):
                 self.step(int((idx_c - 1) * 90 / len(chosen)) + 8, f"Applying {idx_c}/{len(chosen)}: {item.get('title', '')[:36]}…")
                 kind = item.get("kind")
                 side = item.get("side", "active")
                 tgt_state = dest if (side == "next" and dest) else d
                 tgt_acct = dest if (side == "next" and dest) else active
-                tgt_api, tgt_prof = self.open(tgt_acct)
+                tgt_api, tgt_prof = _get_open(side, tgt_acct)
                 if kind in ("create_generes", "categorize_genres"):
                     tgt_state["allow_generes"] = True
                     tgt_state["smart"] = True
@@ -954,26 +973,32 @@ class Hub:
                 elif kind == "move_missing":
                     if not dest:
                         raise sp.StopSync("Connect Account 2 before moving missing items.")
-                    src_api, _ = self.open(active)
-                    dst_api, dst_prof = self.open(dest)
+                    src_api, _ = _get_open("active", active)
+                    dst_api, dst_prof = _get_open("next", dest)
                     moved_n = 0
-                    for u in item.get("uris") or []:
-                        r = sp.transfer_item(src_api, dst_api, dst_prof, "track", u, "__liked__")
-                        if not r.get("duplicate"):
-                            moved_n += 1
-                    for pid_m in item.get("pl_ids") or []:
-                        r = sp.transfer_item(src_api, dst_api, dst_prof, "playlist", pid_m)
-                        if not r.get("duplicate"):
-                            moved_n += 1
-                    notes.append(f"Moved {moved_n} missing items Old → New")
+                    uris = [u for u in (item.get("uris") or []) if u]
+                    for group in sp.batches(uris, 40):
+                        flags = dst_api.call("GET", "/me/library/contains?" + sp.urlencode({"uris": ",".join(group)}))
+                        missing = [u for u, fl in zip(group, flags) if fl is not True] if isinstance(flags, list) else group
+                        if missing:
+                            dst_api.call("PUT", "/me/library?" + sp.urlencode({"uris": ",".join(missing)}))
+                            moved_n += len(missing)
+                    pl_ids = item.get("pl_ids") or []
+                    if pl_ids:
+                        dests_list = [p for p in sp.pages(dst_api, "/me/playlists?limit=50") if p and (p.get("owner") or {}).get("id") == dst_prof["id"]]
+                        for pid_m in pl_ids:
+                            r = sp.transfer_item(src_api, dst_api, dst_prof, "playlist", pid_m, dests=dests_list)
+                            if not r.get("duplicate"):
+                                moved_n += 1
+                    notes.append(f"Moved {moved_n} missing items Account 1 → Account 2")
                 applied_ids.add(item["id"])
             self.step(95, "Refreshing library views…")
             try:
-                api_a, prof_a = self.open(active)
-                d["preview"] = sp.preview_library(api_a, prof_a)
+                api_a, prof_a = _get_open("active", active)
+                d["preview"] = sp.preview_library(api_a, prof_a, prev_cache=d.get("preview"))
                 if dest:
-                    api_n, prof_n = self.open(dest)
-                    dest["preview"] = sp.preview_library(api_n, prof_n)
+                    api_n, prof_n = _get_open("next", dest)
+                    dest["preview"] = sp.preview_library(api_n, prof_n, prev_cache=dest.get("preview"))
             except Exception as err:
                 self.record_error("audit_refresh", err)
             d["audit"] = [s for s in audit_items if s.get("id") not in applied_ids]
@@ -1062,8 +1087,8 @@ class Hub:
         if not acct:
             return {"ok": False, "eligible": False, "active": False, "devices": [], "track": None, "message": "Connect Spotify first."}
         try:
-            api, _ = self.open(acct)
-            return sp.player_state(api)
+            api, prof = self.open(acct)
+            return sp.player_state(api, profile=prof)
         except (sp.SignInNeeded, sp.StopSync, sp.ApiError) as err:
             return {"ok": False, "eligible": False, "active": False, "devices": [], "track": None, "message": str(err)}
 
@@ -1073,8 +1098,8 @@ class Hub:
         if not acct:
             return {"ok": False, "eligible": False, "active": False, "devices": [], "track": None, "message": "Connect Spotify first."}
         try:
-            api, _ = self.open(acct)
-            return sp.player_command(api, cmd, arg)
+            api, prof = self.open(acct)
+            return sp.player_command(api, cmd, arg, profile=prof)
         except (sp.SignInNeeded, sp.StopSync, sp.ApiError) as err:
             return {"ok": False, "eligible": False, "active": False, "devices": [], "track": None, "message": str(err)}
 

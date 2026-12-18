@@ -863,6 +863,24 @@ class Tests(unittest.TestCase):
             adv_html = c.get("/").text
             self.assertIn("mini-dedupe-audit", adv_html)
 
+            # API call reduction: preview_library reuses unchanged snapshot_id without re-fetching playlist items
+            prev1 = s.preview_library(self.old, self.old.profile)
+            calls_log = []
+            orig_pl_call = self.old.call
+            def spy_call(m, url, body=None):
+                calls_log.append((m, urlsplit(url).path))
+                return orig_pl_call(m, url, body)
+            self.old.call = spy_call
+            try:
+                prev2 = s.preview_library(self.old, self.old.profile, prev_cache=prev1)
+                self.assertFalse(any("/items" in p for _, p in calls_log))
+                self.assertEqual(len(prev2["playlists"]), len(prev1["playlists"]))
+                calls_log.clear()
+                s.player_state(self.old, profile=self.old.profile, include_devices=False)
+                self.assertFalse(any(p == "/me" or p == "/me/player/devices" for _, p in calls_log))
+            finally:
+                self.old.call = orig_pl_call
+
 
 if __name__=="__main__":
     unittest.main()
