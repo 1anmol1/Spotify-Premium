@@ -46,8 +46,8 @@ def _remove_from_preview(preview, kind, item_id):
 
 
 class Hub:
-    def __init__(self, client, secret, directory, store=None):
-        self.path = directory / "mixport.enc"
+    def __init__(self, client, secret, directory, store=None, vault_name="mixport.enc"):
+        self.path = directory / vault_name
         self.store = store
         self.key = self.path.name
         self.cipher = Fernet(base64.urlsafe_b64encode(hashlib.sha256(secret.encode()).digest()))
@@ -78,6 +78,11 @@ class Hub:
         clean = str(msg or "Unexpected error")[:240]
         self.errors = ([{"time": stamp(), "source": str(source)[:32], "message": clean}] + self.errors)[:15]
         self.publish()
+
+    def mark_tour_done(self):
+        with self.lock:
+            self.data["tour_done"] = True
+            self.save()
 
     def clear_errors(self):
         self.errors = []
@@ -198,6 +203,7 @@ class Hub:
         view["next_rules"] = dest.get("rules", "")
         view["users"] = sorted((d.get("users") or {}).keys())
         view["access_requests"] = list(d.get("access_requests") or [])
+        view["tour_done"] = bool(d.get("tour_done", False))
         view["admin_email"] = (d.get("admin_auth") or {}).get("email", "")
         pool_map = {}
         for a in list(d.get("pool") or []) + [d.get("active"), d.get("next")]:

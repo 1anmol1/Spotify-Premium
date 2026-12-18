@@ -1,5 +1,5 @@
 """Run one instance behind a trusted HTTPS reverse proxy."""
-import os, re, secrets, time
+import hashlib, os, re, secrets, time
 from contextlib import asynccontextmanager
 from html import escape as esc
 from pathlib import Path
@@ -36,16 +36,18 @@ def page(title, body, code=200, nav=None, active_path="/", auth_mode=False, play
     if nav:
         role_badge = '<span class="role-pill is-admin">Admin</span>' if nav["role"] == "admin" else f'<span class="role-pill">{esc(nav["email"])}</span>'
         logout_btn = f'<form class="inline-form" action="/logout" method="post"><input type="hidden" name="nonce" value="{nav["csrf"]}"><button class="pill-btn sub">Sign out</button></form>'
+        nav_tabs = [
+            ("/", "Library & Transfer", "Side-by-side Spotify libraries, songs, and transfers"),
+            ("/genres", "Auto-Categorize", "Live single-word genre categorization"),
+            ("/discover", "Discover & Tools", "Catalog search, similar songs, Top Tracks, and Library Mix"),
+            ("/about", "About Mixport", "Visual side-by-side guide to Mixport features"),
+        ]
+        if nav["role"] == "admin":
+            nav_tabs.append(("/settings", "Settings & Admin", "User accounts, Developer API, health, and data controls"))
+        nav_tabs.append(("/privacy", "Privacy", "Detailed data privacy and security policy"))
         tabs = "".join(
             f'<a href="{p}" class="nav-tab{" is-active" if active_path == p else ""}" data-tip="{tip}">{label}</a>'
-            for p, label, tip in (
-                ("/", "Library & Transfer", "Side-by-side Spotify libraries, songs, and transfers"),
-                ("/genres", "Auto-Categorize", "Live single-word genre categorization"),
-                ("/discover", "Discover & Tools", "Catalog search, similar songs, Top Tracks, and Library Mix"),
-                ("/about", "About Mixport", "Visual side-by-side guide to Mixport features"),
-                ("/settings", "Settings & Admin", "User accounts, Developer API, health, and data controls"),
-                ("/privacy", "Privacy", "Detailed data privacy and security policy"),
-            )
+            for p, label, tip in nav_tabs
         )
         nav_html = f'<nav class="top-nav" aria-label="Dashboard sections"><div class="nav-tabs">{tabs}</div><div class="nav-user">{role_badge}{logout_btn}</div></nav>'
     elif not auth_mode:
@@ -620,7 +622,7 @@ def render_audit_panel(v, csrf):
     )
 
 
-def dashboard_library(hub, nav):
+def dashboard_library(hub, nav, auto_guide=False):
     v = hub.view
     csrf = nav["csrf"]
     def f(action, label, extra="", kind="", attrs=""):
@@ -728,6 +730,16 @@ def dashboard_library(hub, nav):
                  '<input type="hidden" name="side" value="active">'
                  '<input type="hidden" name="pid" value="">'
                  '<input type="hidden" name="uri" value=""></form>')
+    auto_flag = "1" if (auto_guide or not v.get("tour_done")) else "0"
+    html += (
+        '<div id="tour-backdrop" class="tour-backdrop" hidden></div>'
+        f'<aside id="tour-card" class="tour-card" role="dialog" aria-modal="true" aria-labelledby="tour-title" data-auto-tour="{auto_flag}" data-csrf="{csrf}" hidden>'
+        '<div class="tour-head"><span id="tour-step-lbl" class="role-tag">Step 1 of 5</span><button type="button" id="tour-skip" class="pill-btn sub">Skip</button></div>'
+        '<h3 id="tour-title">Welcome to Mixport</h3>'
+        '<p id="tour-body" class="note"></p>'
+        '<div class="tour-actions"><button type="button" id="tour-next" class="button">Next →</button></div>'
+        '</aside>'
+    )
     return page("Your library", html, nav=nav, active_path="/", player_bar=render_player_bar(v, csrf))
 
 
@@ -1012,16 +1024,21 @@ def dashboard_settings(hub, nav):
     return page("Settings & Admin", html, nav=nav, active_path="/settings", player_bar=render_player_bar(v, csrf))
 
 
-def about_screens_html():
+def about_screens_html(logged_in=False):
     """Return Mixport's visual feature walkthrough and ditto UI screens."""
     folder_svg = (
         '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">'
         '<path d="M2.5 5.2A1.7 1.7 0 0 1 4.2 3.5h3.7l1.7 1.8h6.2a1.7 1.7 0 0 1 1.7 1.7v7.8a1.7 1.7 0 0 1-1.7 1.7H4.2a1.7 1.7 0 0 1-1.7-1.7V5.2z" '
         'fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>'
     )
+    how_to_use_btn = (
+        '<div class="landing-cta"><a href="/?guide=1" class="button" id="about-how-to-use">🎯 How to use (Live Guide)</a></div>'
+        if logged_in else ""
+    )
     return f"""<section class="about-hero">
 <h2>What is Mixport?</h2>
 <p>Mixport is a private, installable Spotify library workspace built on the official Spotify Web API. Transfer saved songs, playlists, albums, and follows between <b>Account 1</b> and <b>Account 2</b>, drag playlists into folders, clean exact duplicate tracks, and stream in-browser.</p>
+{how_to_use_btn}
 <div class="about-steps">
   <div class="about-step"><span>1</span><strong>Sign in safely</strong><small>Admin sets up login email/password accounts; Spotify tokens stay encrypted.</small></div>
   <div class="about-step"><span>2</span><strong>Account 1 ↔ Account 2</strong><small>Connect both listeners with email &amp; subscription tier badges, plus Multi-Account Sync.</small></div>
@@ -1133,7 +1150,7 @@ def about_screens_html():
 
 def dashboard_about(nav=None):
     """Render actual ditto Mixport UI example screens side-by-side."""
-    return page("Get to Know Mixport", about_screens_html(), nav=nav, active_path="/about")
+    return page("Get to Know Mixport", about_screens_html(logged_in=bool(nav)), nav=nav, active_path="/about")
 
 
 def build(client, origin, password, secret, directory, store=None, admin_email=""):
@@ -1142,9 +1159,34 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     sp.REDIRECT = origin + "/callback"
     sp.GATE = sp.Gate(directory / "cooldown.json", store=store)
-    hub = Hub(client, secret, directory, store=store)
+    root_hub = Hub(client, secret, directory, store=store)
+    hub = root_hub
+    user_hubs, user_workers = {}, {}
     sessions, attempts, pending, confirms = {}, [], {}, {}
     worker_ref = {"worker": None}
+
+    def _user_vault_name(email):
+        return f"user_{hashlib.sha256(email.encode()).hexdigest()[:16]}.enc"
+
+    def get_workspace(role, user_email):
+        if role != "user" or not user_email:
+            return root_hub
+        uhub = user_hubs.get(user_email)
+        if uhub is None:
+            cur_client = root_hub.data.get("client") or client
+            uhub = Hub(cur_client, secret, directory, store=store, vault_name=_user_vault_name(user_email))
+            uhub.open = root_hub.open
+            user_hubs[user_email] = uhub
+            uw = Thread(target=uhub.run, daemon=True)
+            uw.start()
+            user_workers[user_email] = uw
+        else:
+            cur_client = root_hub.data.get("client") or client
+            if uhub.data.get("client") != cur_client:
+                uhub.data["client"] = cur_client
+                uhub.publish()
+        return uhub
+
     @asynccontextmanager
     async def lifespan(app):
         import asyncio
@@ -1156,17 +1198,22 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                         if value[0] <= time.monotonic():
                             del store[key]
         cleanup = asyncio.create_task(prune())
-        worker = Thread(target=hub.run, daemon=True)
+        worker = Thread(target=root_hub.run, daemon=True)
         worker.start()
         worker_ref["worker"] = worker
         try:
             yield
         finally:
             cleanup.cancel()
-            hub.jobs.put(("stop", None))
+            root_hub.jobs.put(("stop", None))
+            for uh in list(user_hubs.values()):
+                uh.jobs.put(("stop", None))
             await run_in_threadpool(worker.join, 5)
+            for uw in list(user_workers.values()):
+                await run_in_threadpool(uw.join, 2)
 
     async def route(request):
+        hub = root_hub
         path = request.url.path
         get = request.method in ("GET", "HEAD")
         if get and path == "/health":
@@ -1459,6 +1506,7 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 return go("/login")
             return render_login_screen()
         csrf, role, user_email = session[1], session[2], session[3]
+        hub = get_workspace(role, user_email)
         nav = {"csrf": csrf, "role": role, "email": user_email}
         ticket = request.cookies.get("__Host-confirm","")
         if get:
@@ -1523,8 +1571,10 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
             if path == "/discover":
                 return dashboard_discover(hub, nav)
             if path == "/settings":
-                return dashboard_settings(hub, nav)
-            return dashboard_library(hub, nav)
+                if role != "admin":
+                    return message("Admin access only.", 403)
+                return dashboard_settings(root_hub, nav)
+            return dashboard_library(hub, nav, auto_guide=(request.query_params.get("guide") == "1"))
         if not secrets.compare_digest(data.get("nonce","").encode(),csrf.encode()):
             return message("Session changed. Reload the dashboard.",403)
         next_path = data.get("next", "/")
@@ -1537,30 +1587,18 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
             response.delete_cookie(COOKIE,secure=True,httponly=True,samesite="lax")
             return response
         if path == "/admin/unlock":
-            attempts[:] = [t for t in attempts if t > now - 300]
-            if len(attempts) >= 8:
-                return message("Too many password attempts. Wait five minutes.", 429)
-            if not hub.verify_admin_password(data.get("admin_password", ""), password):
-                attempts.append(now)
-                return message("Check the admin dashboard password.", 401)
-            sessions.pop(cookie, None)
-            new_sid = secrets.token_urlsafe(32)
-            active_admin = hub.view.get("admin_email") or admin_email or "admin"
-            sessions[new_sid] = (now + 43200, secrets.token_urlsafe(32), "admin", active_admin)
-            response = go("/settings")
-            response.set_cookie(COOKIE, new_sid, secure=True, httponly=True, samesite="lax", max_age=43200)
-            return response
+            return message("Admin access only.", 403)
         if path == "/admin/credentials":
             if role != "admin":
                 return message("Admin login required.", 403)
             attempts[:] = [t for t in attempts if t > now - 300]
             if len(attempts) >= 8:
                 return message("Too many password attempts. Wait five minutes.", 429)
-            if not hub.verify_admin_password(data.get("current_password", ""), password):
+            if not root_hub.verify_admin_password(data.get("current_password", ""), password):
                 attempts.append(now)
                 return message("Enter your current Admin password to update Admin login.", 401)
             new_email = data.get("admin_email", "").strip().casefold()
-            error = hub.submit("set_admin", {"email": new_email, "password": data.get("new_password", "")}, data.get("revision", ""))
+            error = root_hub.submit("set_admin", {"email": new_email, "password": data.get("new_password", "")}, data.get("revision", ""))
             if not error and new_email:
                 sessions[cookie] = (session[0], csrf, "admin", new_email)
             return message(error, 409) if error else go("/settings")
@@ -1568,15 +1606,21 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
             if role != "admin":
                 return message("Admin login required for user management.", 403)
             if path == "/admin/users/add":
-                error = hub.submit("add_user", {"email": data.get("email", ""), "password": data.get("user_password", "")}, data.get("revision", ""))
+                error = root_hub.submit("add_user", {"email": data.get("email", ""), "password": data.get("user_password", "")}, data.get("revision", ""))
                 if not error and data.get("req_id"):
-                    hub.dismiss_access_request(data.get("req_id", ""))
+                    root_hub.dismiss_access_request(data.get("req_id", ""))
             else:
                 target_email = data.get("email", "").strip().casefold()
                 for s_id, s_val in list(sessions.items()):
                     if s_val[2] == "user" and s_val[3] == target_email:
                         del sessions[s_id]
-                error = hub.submit("remove_user", {"email": target_email}, data.get("revision", ""))
+                old_uh = user_hubs.pop(target_email, None)
+                if old_uh is not None:
+                    old_uh.jobs.put(("stop", None))
+                    user_workers.pop(target_email, None)
+                if store is None:
+                    (directory / _user_vault_name(target_email)).unlink(missing_ok=True)
+                error = root_hub.submit("remove_user", {"email": target_email}, data.get("revision", ""))
             return message(error, 409) if error else go("/settings")
         if path == "/authorize":
             if "client" in data:
@@ -1585,10 +1629,10 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 attempts[:] = [t for t in attempts if t > now - 300]
                 if len(attempts) >= 8:
                     return message("Too many password attempts. Wait five minutes.", 429)
-                if not hub.verify_admin_password(data.get("admin_password", ""), password):
+                if not root_hub.verify_admin_password(data.get("admin_password", ""), password):
                     attempts.append(now)
                     return message("Enter your admin password to change the developer app.", 401)
-            cid = data.get("client",hub.view["client"]).strip().lower()
+            cid = data.get("client", root_hub.view["client"]).strip().lower()
             if not re.fullmatch("[a-f0-9]{32}",cid):
                 return message("Enter the 32-character Client ID.")
             try:
@@ -1670,6 +1714,10 @@ def build(client, origin, password, secret, directory, store=None, admin_email="
                 jid = hub.submit_queued("rename_playlist", payload, title=f"Rename to '{payload['name']}'")
                 return JSONResponse({"ok": bool(jid), "job_id": jid, "queue": hub.queue_items, "seq": hub.completed_seq}, status_code=200 if jid else 409, headers=HEADERS)
             error = hub.submit("rename_playlist", payload, data.get("revision", ""))
+        elif path == "/tour/done":
+            hub.mark_tour_done()
+            if is_async:
+                return JSONResponse({"ok": True}, headers=HEADERS)
         elif path == "/admin/health_check":
             if role != "admin":
                 return message("Admin login required for health diagnostics.", 403)

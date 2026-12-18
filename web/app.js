@@ -1903,6 +1903,80 @@ if (scrollTopBtn) {
     window.scrollTo({ top: 0, behavior: "smooth" });
   });
 }
+
+// Progressive Live User Guide (blur everything except focused target + Next/Skip)
+const tourBackdrop = document.querySelector("#tour-backdrop");
+const tourCard = document.querySelector("#tour-card");
+if (tourBackdrop && tourCard) {
+  const tourTitle = document.querySelector("#tour-title");
+  const tourBody = document.querySelector("#tour-body");
+  const tourLbl = document.querySelector("#tour-step-lbl");
+  const tourNext = document.querySelector("#tour-next");
+  const tourSkip = document.querySelector("#tour-skip");
+  const steps = [
+    { sel: ".pane-active, .stage", title: "1. Account 1 & Connect Spotify", body: "Connect your Spotify account here to view Liked Songs, playlists, and your Generes folder. Click + or ↻ Sync anytime." },
+    { sel: "#center-stage", title: "2. Center Library & Track Actions", body: "Select any playlist on the left or right to browse tracks here, switch List/Compact views, sort, or transfer songs." },
+    { sel: ".pane-next, .stage", title: "3. Account 2 & Conflict-Safe Transfers", body: "Connect Account 2 to drag playlists or songs side-by-side. Same-name playlists and similar-feel songs ask before merging." },
+    { sel: ".folder-group, .generes-ask, .mix-ask, .pl-list", title: "4. Generes Folder & Library Mix", body: "Organize genre playlists inside the Generes folder and combine all your songs into one private Library mix." },
+    { sel: "#ai-audit-panel, .top-nav", title: "5. Smart Library Advisor & Tools", body: "Click ✨ Scan library to review visual suggestions (or Hide any you want kept hidden), and explore Auto-Categorize or Discover & Tools." },
+  ].filter(s => document.querySelector(s.sel));
+
+  let activeTarget = null;
+  let stepIdx = 0;
+
+  const clearTarget = () => {
+    if (activeTarget) activeTarget.classList.remove("tour-focus-target");
+    activeTarget = null;
+  };
+
+  const finishTour = async () => {
+    clearTarget();
+    tourBackdrop.hidden = true;
+    tourCard.hidden = true;
+    if (window.location.search.includes("guide=1") && window.history && window.history.replaceState) {
+      window.history.replaceState({}, "", "/");
+    }
+    const csrf = tourCard.dataset.csrf || "";
+    try {
+      await fetch("/tour/done", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/x-www-form-urlencoded", "X-Mixport-Async": "1" },
+        body: new URLSearchParams({ nonce: csrf }),
+      });
+    } catch (_) {}
+  };
+
+  const showStep = idx => {
+    if (!steps.length || idx >= steps.length) {
+      finishTour();
+      return;
+    }
+    stepIdx = idx;
+    clearTarget();
+    const st = steps[idx];
+    const el = document.querySelector(st.sel);
+    if (el) {
+      activeTarget = el;
+      el.classList.add("tour-focus-target");
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+    if (tourLbl) tourLbl.textContent = `Step ${idx + 1} of ${steps.length}`;
+    if (tourTitle) tourTitle.textContent = st.title;
+    if (tourBody) tourBody.textContent = st.body;
+    if (tourNext) tourNext.textContent = idx === steps.length - 1 ? "Finish ✓" : "Next →";
+    tourBackdrop.hidden = false;
+    tourCard.hidden = false;
+  };
+
+  if (tourNext) tourNext.addEventListener("click", () => showStep(stepIdx + 1));
+  if (tourSkip) tourSkip.addEventListener("click", () => finishTour());
+
+  const forceGuide = new URLSearchParams(window.location.search).get("guide") === "1";
+  if ((tourCard.dataset.autoTour === "1" || forceGuide) && steps.length) {
+    showStep(0);
+  }
+}
 const poolRemoveForm = document.querySelector("#pool-remove-form");
 document.querySelectorAll(".pool-remove").forEach(btn => {
   btn.addEventListener("click", () => {

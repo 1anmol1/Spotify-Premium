@@ -448,6 +448,14 @@ class Tests(unittest.TestCase):
             self.assertIn("friend@example.com", website.state.hub.view["users"])
             self.assertNotIn("StrongUserPass1!", json.dumps(website.state.hub.data))
 
+            # Connect an Admin Spotify account; standard user must NOT see Admin's Spotify account
+            website.state.hub.data["active"] = {"id": "admin_sp_1", "label": "AdminListener", "email": "admin.secret@spotify.test", "tier": "Premium", "client": self.client, "token": "t"}
+            website.state.hub.publish()
+
+            # Logged-out /about must NOT show "How to use" live guide button
+            with TestClient(website, base_url=base, headers={"Origin": base}) as anon_c:
+                self.assertNotIn("about-how-to-use", anon_c.get("/about").text)
+
             # Standard user login with email + password
             with TestClient(website, base_url=base, headers={"Origin": base}) as user_c:
                 bad_user = user_c.post("/login", data={"email": "friend@example.com", "password": "wrong"})
@@ -455,10 +463,16 @@ class Tests(unittest.TestCase):
                 ok_user = user_c.post("/login", data={"email": "friend@example.com", "password": "StrongUserPass1!"})
                 self.assertEqual(ok_user.status_code, 200)
                 self.assertIn("friend@example.com", ok_user.text)
+                self.assertNotIn("Settings &amp; Admin", ok_user.text)
+                self.assertNotIn("admin.secret@spotify.test", ok_user.text)
+                self.assertIn('data-auto-tour="1"', ok_user.text)
+                self.assertIn("about-how-to-use", user_c.get("/about").text)
                 self.assertEqual(user_c.get("/genres").status_code, 200)
-                u_settings = user_c.get("/settings")
-                self.assertIn("Admin Access Required", u_settings.text)
-                u_nonce = re.search('name="nonce" value="([^"]+)"', u_settings.text)[1]
+                self.assertEqual(user_c.get("/settings").status_code, 403)
+                u_nonce = re.search('name="nonce" value="([^"]+)"', ok_user.text)[1]
+                tour_res = user_c.post("/tour/done", data={"nonce": u_nonce}, headers={"x-mixport-async": "1"})
+                self.assertTrue(tour_res.json()["ok"])
+                self.assertIn('data-auto-tour="0"', user_c.get("/").text)
                 # Blocked from sensitive admin endpoints
                 self.assertEqual(user_c.post("/admin/users/add", data={"nonce": u_nonce, "email": "x@y.com", "user_password": "abcdefgh"}).status_code, 403)
                 self.assertEqual(user_c.post("/authorize", data={"nonce": u_nonce, "client": "b" * 32, "admin_password": self.passwd}).status_code, 403)
